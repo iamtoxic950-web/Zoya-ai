@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, Component } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AICore3D } from './components/AICore3D';
 import { useVoiceAssistant } from './hooks/useVoiceAssistant';
@@ -266,10 +266,43 @@ function ZoyaApp() {
   );
 }
 
+class AppErrorBoundary extends Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(err: unknown) {
+    console.error('[NEC AppBoundary] Recovered runtime error:', err);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="fixed inset-0 bg-[#000000] text-white flex flex-col items-center justify-center p-6 text-center select-none font-sans">
+          <div className="w-24 h-24 rounded-full mb-6 bg-gradient-to-br from-white via-zinc-300 to-zinc-700 shadow-[0_0_60px_rgba(255,255,255,0.2)]" />
+          <p className="text-sm text-white/80 mb-4 tracking-wide">NEC paused unexpectedly.</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-5 py-2.5 rounded-full liquid-glass text-xs tracking-widest uppercase text-white hover:bg-white/[0.14] transition-colors cursor-pointer"
+          >
+            Reload NEC
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <AuthProvider>
-      <ZoyaApp />
-    </AuthProvider>
+    <AppErrorBoundary>
+      <AuthProvider>
+        <ZoyaApp />
+      </AuthProvider>
+    </AppErrorBoundary>
   );
 }

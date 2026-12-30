@@ -54,11 +54,35 @@ jobs:
         run: npx cap sync android
 
       - name: Ensure Gradle wrapper is executable
-        run: chmod +x android/gradlew
+        run: |
+          sed -i 's/\r$//' android/gradlew
+          chmod +x android/gradlew
+          echo "Checking gradle-wrapper.jar..."
+          if [ -f android/gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "WRAPPER_JAR=present" >> "$GITHUB_ENV"
+            ls -lh android/gradle/wrapper/gradle-wrapper.jar
+          else
+            echo "WRAPPER_JAR=missing" >> "$GITHUB_ENV"
+            echo "::warning::android/gradle/wrapper/gradle-wrapper.jar is missing; falling back to setup-gradle 8.14.3"
+          fi
+
+      - name: Setup Gradle 8.14.3 (fallback if wrapper jar missing)
+        if: env.WRAPPER_JAR == 'missing'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
 
       - name: Build Debug APK with Gradle
         working-directory: android
-        run: ./gradlew assembleDebug --stacktrace --no-daemon
+        run: |
+          java -version
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          if [ "${WRAPPER_JAR}" = "present" ]; then
+            ./gradlew assembleDebug --stacktrace --no-daemon
+          else
+            gradle assembleDebug --stacktrace --no-daemon
+          fi
 
       - name: Locate Debug APK
         id: apk-path

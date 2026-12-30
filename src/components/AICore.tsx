@@ -204,67 +204,79 @@ varying vec3 vViewNormal;
 varying float vDisp;
 
 void main() {
+  // Ultra-smooth liquid-pearl / frosted-opal currents
   vec3 N = normalize(vWorldNormal);
   vec3 V = normalize(cameraPosition - vWorldPos);
 
-  // Subtle slow rotation of atmospheric cloud/lunar texture on the white planet
-  float cloudAngle = uTime * 0.025;
-  float ca = cos(cloudAngle);
-  float sa = sin(cloudAngle);
+  float flowT = uTime * 0.14;
+  float rotA = uTime * 0.032;
+  float ca = cos(rotA);
+  float sa = sin(rotA);
   vec3 texDir = vec3(
     vObjPos.x * ca - vObjPos.z * sa,
     vObjPos.y,
     vObjPos.x * sa + vObjPos.z * ca
   );
 
-  // Real-planet surface variation: delicate albedo bands + subtle geological/cloud wisps
-  float macro = fbm(texDir * 2.15 + vec3(0.0, uTime * 0.015, 0.0));
-  float micro = fbm(texDir * 5.6 - vec3(uTime * 0.02, 0.0, 0.0));
-  float surfaceHeight = macro * 0.65 + micro * 0.35;
-  float albedoMix = smoothstep(-0.55, 0.6, surfaceHeight);
+  // Domain-warped silky pearl internal currents (no rocky gray spots)
+  vec3 warp = vec3(
+    snoise(texDir * 1.15 + vec3(flowT, 0.0, -flowT * 0.7)),
+    snoise(texDir * 1.15 + vec3(0.0, -flowT * 0.8, flowT)),
+    snoise(texDir * 1.15 + vec3(-flowT * 0.6, flowT * 0.5, 0.0))
+  );
+  float silk1 = fbm(texDir * 1.35 + warp * 0.55 + vec3(0.0, flowT * 0.25, 0.0));
+  float silk2 = fbm(texDir * 2.1 - warp * 0.35 - vec3(flowT * 0.2, 0.0, 0.0));
+  float internalFlow = smoothstep(-0.62, 0.68, silk1 * 0.65 + silk2 * 0.35);
 
-  // Pure permanent monochrome alabaster-to-pearl planet palette
-  vec3 shadowAlbedo = vec3(0.32, 0.33, 0.35);
-  vec3 midAlbedo    = vec3(0.76, 0.77, 0.79);
-  vec3 brightAlbedo = vec3(0.98, 0.985, 1.0);
-  vec3 albedo = mix(shadowAlbedo, brightAlbedo, albedoMix);
-  albedo = mix(midAlbedo, albedo, 0.85);
+  // Ultra-clean permanent pure-white & soft platinum pearl palette
+  vec3 coreShade    = vec3(0.56, 0.58, 0.62);
+  vec3 midPearl     = vec3(0.86, 0.875, 0.90);
+  vec3 pureWhite    = vec3(0.99, 0.995, 1.0);
+  vec3 albedo = mix(coreShade, midPearl, smoothstep(0.0, 0.55, internalFlow));
+  albedo = mix(albedo, pureWhite, smoothstep(0.42, 0.96, internalFlow));
 
-  // Key sunlight from upper-front-right creates authentic planetary terminator shadow
-  vec3 keyLight = normalize(vec3(0.62, 0.48, 0.64));
+  // Soft studio key sunlight + gentle cool fill for cinematic ChatGPT/Gemini dimensionality
+  vec3 keyLight = normalize(vec3(0.58, 0.52, 0.63));
   float ndl = dot(N, keyLight);
-  float diffuse = smoothstep(-0.32, 0.95, ndl);
-  float softTerm = pow(max(ndl * 0.5 + 0.5, 0.0), 1.35);
+  // Wrap diffuse creates smooth frosted-glass subsurface scatter across the terminator
+  float wrapDiffuse = clamp((ndl + 0.55) / 1.55, 0.0, 1.0);
+  wrapDiffuse = smoothstep(0.0, 1.0, wrapDiffuse);
+  float sss = pow(clamp(dot(-V, keyLight) * 0.5 + 0.5, 0.0, 1.0), 2.0) * 0.14;
 
-  // Soft secondary deep-space star bounce on shadow hemisphere so planet reads crisp and real
-  vec3 bounceLight = normalize(vec3(-0.75, -0.35, -0.45));
-  float bounce = max(dot(N, bounceLight), 0.0) * 0.14;
+  // Soft secondary rim bounce from opposite bottom-left hemisphere
+  vec3 bounceLight = normalize(vec3(-0.72, -0.45, 0.52));
+  float bounce = pow(max(dot(N, bounceLight), 0.0), 1.6) * 0.22;
 
-  // Liquid pearl specular highlight across curved bubble wave crests
+  // Silk-soft liquid specular lobe sweeping smoothly over active bubble crests
   vec3 H = normalize(keyLight + V);
-  float spec = pow(max(dot(N, H), 0.0), 28.0) * (0.28 + 0.25 * (uSpeakW + uListenW + uThinkW));
+  float specBroad = pow(max(dot(N, H), 0.0), 14.0) * (0.20 + 0.18 * (uSpeakW + uListenW + uThinkW));
+  float specCrisp = pow(max(dot(N, H), 0.0), 48.0) * (0.22 + 0.24 * (uSpeakW + uListenW + uThinkW));
 
-  // Crisp Fresnel atmospheric limb scattering (permanent pure white)
-  float fresnel = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.6);
-  float innerRim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 1.45);
+  // Multi-layered optical Fresnel scatter (frosted glass pearl limb)
+  float ndv = clamp(max(dot(N, V), 0.0), 0.0, 1.0);
+  float innerRim = pow(1.0 - ndv, 1.65);
+  float outerFresnel = pow(1.0 - ndv, 3.2);
+  float edgeSheen = pow(1.0 - ndv, 5.2);
 
-  // Subtle luminous lift along elevated wave crests
-  float crestGlow = smoothstep(0.015, 0.14, vDisp) * (0.22 + uAmp * 0.32);
+  // Subtle pearlescent wave-crest lift during listening/thinking/speaking
+  float crestGlow = smoothstep(0.012, 0.13, vDisp) * (0.20 + uAmp * 0.34);
 
-  // Combine planetary shading
-  float darkFloor = 0.09; // Shadow side sits deep in space, never muddy gray
-  vec3 litSurface = albedo * (darkFloor + diffuse * 0.78 + softTerm * 0.2 + bounce);
-  litSurface += vec3(1.0) * spec;
-  litSurface += vec3(0.95, 0.96, 0.98) * innerRim * (0.24 + uListenW * 0.14 + uThinkW * 0.12);
-  litSurface += vec3(1.0) * fresnel * (0.68 + uAmp * 0.42 + uSpeakW * 0.16);
+  // Compose silky sculptural luminance
+  float deepFloor = 0.13;
+  vec3 litSurface = albedo * (deepFloor + wrapDiffuse * 0.72 + sss + bounce);
+  litSurface += vec3(0.98, 0.99, 1.0) * specBroad;
+  litSurface += vec3(1.0) * specCrisp;
+  litSurface += vec3(0.94, 0.96, 0.99) * innerRim * (0.26 + uListenW * 0.14 + uThinkW * 0.12);
+  litSurface += vec3(1.0) * outerFresnel * (0.62 + uAmp * 0.38 + uSpeakW * 0.16);
+  litSurface += vec3(1.0) * edgeSheen * (0.24 + uSpeakW * 0.14 + uListenW * 0.12);
   litSurface += vec3(1.0) * crestGlow;
 
-  // Slight atmospheric contrast whisper on error without turning planet into neon color
-  float microPulse = 1.0 - uErrorW * (0.12 + 0.08 * sin(uTime * 5.0));
+  // Whisper-subtle dimming pulse on connection error (stays strictly monochrome)
+  float microPulse = 1.0 - uErrorW * (0.14 + 0.07 * sin(uTime * 4.2));
   litSurface *= microPulse;
 
-  // Subtle filmic compression so white highlights remain detailed and sculptural
-  litSurface = litSurface / (1.0 + litSurface * 0.16);
+  // Gentle ACES-like highlight rolloff so bright whites stay velvety and crisp
+  litSurface = (litSurface * (1.0 + litSurface * 0.12)) / (1.0 + litSurface * 0.28);
   litSurface = clamp(litSurface, 0.0, 1.0);
 
   gl_FragColor = vec4(litSurface, 1.0);
@@ -284,7 +296,7 @@ varying vec3 vWorldPos;
 
 void main() {
   vec3 dir = normalize(position);
-  float subtle = snoise(dir * 1.9 + uTime * 0.55) * (0.018 + uAmp * 0.06 + uSpeakW * 0.025 + uThinkW * 0.02 + uListenW * 0.022);
+  float subtle = snoise(dir * 1.65 + uTime * 0.45) * (0.015 + uAmp * 0.055 + uSpeakW * 0.022 + uThinkW * 0.018 + uListenW * 0.02);
   vec3 pos = position + dir * subtle;
 
   vec4 worldPosition = modelMatrix * vec4(pos, 1.0);
@@ -307,16 +319,49 @@ varying vec3 vWorldPos;
 void main() {
   vec3 N = normalize(vWorldNormal);
   vec3 V = normalize(cameraPosition - vWorldPos);
-  // BackSide view: facing away from camera gives soft outer corona fade
-  float rim = clamp(0.62 - dot(-N, V), 0.0, 1.0);
-  float intensity = pow(rim, 3.4);
+  // Soft volumetric white halo dissolving cleanly into pure obsidian space
+  float rim = clamp(0.66 - dot(-N, V), 0.0, 1.0);
+  float intensity = pow(rim, 3.8);
 
-  // Subtle directional sunlight bias on corona
-  vec3 keyLight = normalize(vec3(0.62, 0.48, 0.64));
-  float sunBias = 0.55 + 0.45 * max(dot(N, keyLight), 0.0);
+  vec3 keyLight = normalize(vec3(0.58, 0.52, 0.63));
+  float sunBias = 0.62 + 0.38 * max(dot(N, keyLight), 0.0);
 
-  float alpha = intensity * (0.28 + uAmp * 0.24 + uSpeakW * 0.1 + uListenW * 0.08 + uThinkW * 0.06) * sunBias;
-  gl_FragColor = vec4(vec3(0.96, 0.97, 1.0), clamp(alpha, 0.0, 0.58));
+  float alpha = intensity * (0.24 + uAmp * 0.22 + uSpeakW * 0.09 + uListenW * 0.08 + uThinkW * 0.06) * sunBias;
+  gl_FragColor = vec4(vec3(0.96, 0.975, 1.0), clamp(alpha, 0.0, 0.50));
+}
+`;
+
+const gossamerRingVertexShader = /* glsl */ `
+varying vec3 vLocalPos;
+varying vec3 vWorldPos;
+
+void main() {
+  vLocalPos = position;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+const gossamerRingFragmentShader = /* glsl */ `
+uniform float uTime;
+uniform float uOpacity;
+uniform float uPhaseOffset;
+
+varying vec3 vLocalPos;
+varying vec3 vWorldPos;
+
+void main() {
+  float angle = atan(vLocalPos.y, vLocalPos.x);
+  // Smooth organic arc sweep that gently brightens along opposite limbs and dissolves cleanly
+  float arc1 = 0.5 + 0.5 * sin(angle * 2.0 + uTime * 0.38 + uPhaseOffset);
+  float arc2 = 0.5 + 0.5 * cos(angle - uTime * 0.22);
+  float fade = smoothstep(0.12, 0.95, arc1) * (0.45 + 0.55 * arc2);
+
+  // Subtle depth softness so ring melts behind planet gracefully
+  float depthFade = smoothstep(-2.4, 1.6, vWorldPos.z);
+  float alpha = uOpacity * fade * (0.35 + 0.65 * depthFade);
+  gl_FragColor = vec4(vec3(0.96, 0.975, 1.0), clamp(alpha, 0.0, 0.42));
 }
 `;
 
@@ -517,14 +562,53 @@ export const AICore = React.memo(function AICore({
     dustMaterial.uniforms.uPixelRatio.value = pixelRatio;
   }, [dustMaterial, pixelRatio]);
 
+  // Soft shader-faded gossamer orbital arcs (zero stiff CGI wire rings)
+  const ringPrimaryMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uOpacity: { value: 0.24 },
+          uPhaseOffset: { value: 0.0 }
+        },
+        vertexShader: gossamerRingVertexShader,
+        fragmentShader: gossamerRingFragmentShader,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false
+      }),
+    []
+  );
+
+  const ringSecondaryMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uOpacity: { value: 0.14 },
+          uPhaseOffset: { value: Math.PI * 0.65 }
+        },
+        vertexShader: gossamerRingVertexShader,
+        fragmentShader: gossamerRingFragmentShader,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false
+      }),
+    []
+  );
+
   // Explicit shader material disposal on unmount
   useEffect(() => {
     return () => {
       planetMaterial.dispose();
       atmoMaterial.dispose();
       dustMaterial.dispose();
+      ringPrimaryMaterial.dispose();
+      ringSecondaryMaterial.dispose();
     };
-  }, [planetMaterial, atmoMaterial, dustMaterial]);
+  }, [planetMaterial, atmoMaterial, dustMaterial, ringPrimaryMaterial, ringSecondaryMaterial]);
 
   useFrame((stateObj, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -679,24 +763,24 @@ export const AICore = React.memo(function AICore({
       dustRef.current.scale.set(dScale, dScale, dScale);
     }
 
-    // 6. Update whisper-thin planetary orbital rings
+    // 6. Update whisper-thin shader-faded gossamer orbital arcs
+    ringPrimaryMaterial.uniforms.uTime.value = time;
+    ringPrimaryMaterial.uniforms.uOpacity.value = 0.22 + amp * 0.16 + w.think * 0.08 + w.listen * 0.06;
     if (ringPrimaryRef.current) {
       ringPrimaryRef.current.rotation.z = time * (0.025 + w.think * 0.08);
       ringPrimaryRef.current.rotation.x = Math.PI * 0.42 + Math.sin(time * 0.28) * 0.06;
       const rScale = 1.0 + bass * 0.08 + w.listen * amp * 0.05;
       ringPrimaryRef.current.scale.set(rScale, rScale, rScale);
-      const rMat = ringPrimaryRef.current.material as THREE.MeshBasicMaterial;
-      rMat.opacity = 0.11 + amp * 0.12 + w.think * 0.06;
     }
 
+    ringSecondaryMaterial.uniforms.uTime.value = time * 0.85;
+    ringSecondaryMaterial.uniforms.uOpacity.value = 0.13 + amp * 0.1 + w.listen * 0.06 + w.speak * 0.04;
     if (ringSecondaryRef.current) {
       ringSecondaryRef.current.rotation.z = -time * (0.018 + w.think * 0.05);
       ringSecondaryRef.current.rotation.x = Math.PI * 0.38 + Math.cos(time * 0.22) * 0.08;
       ringSecondaryRef.current.rotation.y = 0.28;
       const r2Scale = 1.0 + mid * 0.07 + w.speak * 0.04;
       ringSecondaryRef.current.scale.set(r2Scale, r2Scale, r2Scale);
-      const r2Mat = ringSecondaryRef.current.material as THREE.MeshBasicMaterial;
-      r2Mat.opacity = 0.06 + amp * 0.08 + w.listen * 0.05;
     }
   });
 
@@ -721,29 +805,13 @@ export const AICore = React.memo(function AICore({
         <sphereGeometry args={[1.1, atmoSegments, atmoSegments]} />
       </mesh>
 
-      {/* Delicate white Saturn-like orbital hairline rings */}
-      <mesh ref={ringPrimaryRef}>
-        <torusGeometry args={[1.72, 0.0028, 12, 160]} />
-        <meshBasicMaterial
-          color="#ffffff"
-          transparent
-          opacity={0.12}
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
-          toneMapped={false}
-        />
+      {/* Delicate shader-faded gossamer orbital arcs */}
+      <mesh ref={ringPrimaryRef} material={ringPrimaryMaterial}>
+        <torusGeometry args={[1.68, 0.0032, 12, 192]} />
       </mesh>
 
-      <mesh ref={ringSecondaryRef}>
-        <torusGeometry args={[2.16, 0.0019, 12, 160]} />
-        <meshBasicMaterial
-          color="#e5e7eb"
-          transparent
-          opacity={0.07}
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
-          toneMapped={false}
-        />
+      <mesh ref={ringSecondaryRef} material={ringSecondaryMaterial}>
+        <torusGeometry args={[2.08, 0.0022, 12, 192]} />
       </mesh>
 
       {/* Fine high-quality white orbital micro-dust */}

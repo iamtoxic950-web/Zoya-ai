@@ -672,11 +672,28 @@ function getAIClient(): GoogleGenAI | null {
   });
 }
 
-async function synthesizeViaLiveZephyr(ai: GoogleGenAI, text: string): Promise<string | null> {
+// Audio TTS and Live API require v1beta (SDK 3.0+ defaults to v1).
+function getAudioAIClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      }
+    }
+  });
+}
+
+async function synthesizeViaLiveZephyr(text: string): Promise<string | null> {
+  const liveAi = getAudioAIClient();
+  if (!liveAi) return null;
+
   const liveModels = [
+    'gemini-4-live',
     'gemini-2.5-flash-native-audio-preview-12-2025',
-    'gemini-2.5-flash-native-audio-preview-09-2025',
-    'gemini-3.8-live',
   ];
 
   for (const liveModel of liveModels) {
@@ -703,9 +720,9 @@ async function synthesizeViaLiveZephyr(ai: GoogleGenAI, text: string): Promise<s
           else resolve();
         };
 
-        const timeoutId = setTimeout(() => finish(), 7500);
+        const timeoutId = setTimeout(() => finish(), 9000);
 
-        ai.live
+        liveAi.live
           .connect({
             model: liveModel,
             config: {
@@ -716,7 +733,7 @@ async function synthesizeViaLiveZephyr(ai: GoogleGenAI, text: string): Promise<s
               systemInstruction: {
                 parts: [
                   {
-                    text: 'You are NEC\'s vocal synthesizer. Speak the exact text provided by the user verbatim in a natural, warm, confident conversational tone. Do not add, omit, or change any words.',
+                    text: "You are NEC's vocal synthesizer. Speak the exact text provided by the user verbatim in a natural, warm, clear human conversational tone. Do not add, omit, or change any words.",
                   },
                 ],
               },
@@ -765,8 +782,9 @@ async function synthesizeViaLiveZephyr(ai: GoogleGenAI, text: string): Promise<s
       }
     } catch (e: any) {
       const msgStr = String(e?.message || e || '');
+      console.warn(`[TTS Live] ${liveModel} failed:`, msgStr.slice(0, 140));
       if (msgStr.includes('429') || msgStr.includes('RESOURCE_EXHAUSTED')) {
-        ttsModelCooldownUntil[liveModel] = Date.now() + 60 * 1000;
+        ttsModelCooldownUntil[liveModel] = Date.now() + 20 * 1000;
       }
     }
   }
@@ -774,7 +792,7 @@ async function synthesizeViaLiveZephyr(ai: GoogleGenAI, text: string): Promise<s
   return null;
 }
 
-async function synthesizeZoyaSpeech(ai: GoogleGenAI, text: string): Promise<string | null> {
+async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string): Promise<string | null> {
   const cacheKey = text.trim();
   if (!cacheKey) return null;
 
@@ -783,27 +801,79 @@ async function synthesizeZoyaSpeech(ai: GoogleGenAI, text: string): Promise<stri
     return ttsCache[cacheKey];
   }
 
-  // Primary Gemini TTS models with Zephyr voice (fast, highly available first)
-  const ttsModels = [
-    'gemini-3.1-flash-tts-preview',
-    'gemini-2.5-flash-preview-tts',
-    'gemini-3.8-flash-lite-tts',
-    'gemini-3.8-flash-tts',
-  ];
-  const now = Date.now();
+  const audioAi = getAudioAIClient();
+  if (!audioAi) return null;
 
-  for (const ttsModel of ttsModels) {
+  const now = Date.now();
+  const handleTtsError = (model: string, err: any) => {
+    const msgStr = String(err?.message || err || '');
+    console.warn(`[TTS] ${model} failed:`, msgStr.slice(0, 140));
+    const isQuota =
+      err?.status === 429 ||
+      err?.code === 429 ||
+      msgStr.includes('429') ||
+      msgStr.includes('RESOURCE_EXHAUSTED');
+    if (isQuota) {
+      const isDaily = msgStr.includes('PerDay') || msgStr.includes('FreeTier');
+      ttsModelCooldownUntil[model] = Date.now() + (isDaily ? 2 * 60 * 1000 : 15 * 1000);
+    }
+  };
+
+  // 1. Primary: Gemini 3.8 TTS via v1beta Interactions API (natural Zephyr WAV, 24kHz)
+  const interactionTtsModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+  for (const ttsModel of interactionTtsModels) {
     if (ttsModelCooldownUntil[ttsModel] && now < ttsModelCooldownUntil[ttsModel]) {
       continue;
     }
+    try {
+      const interaction = await audioAi.interactions.create({
+        model: ttsModel,
+        input: [
+          {
+            type: 'text',
+            text: cacheKey,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: 'Warm, natural, clear, friendly human conversational voice',
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              voice: 'Zephyr',
+            },
+          ],
+        },
+        store: false,
+      } as any);
+      const audioData = (interaction as any)?.output_audio?.data || null;
+      if (audioData) {
+        ttsCache[cacheKey] = audioData;
+        saveTtsCache();
+        return audioData;
+      }
+    } catch (e: any) {
+      handleTtsError(ttsModel, e);
+    }
+  }
 
+  // 2. Secondary: generateContent TTS models on v1beta (raw L16 PCM, Zephyr)
+  const legacyTtsModels = ['gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
+  for (const ttsModel of legacyTtsModels) {
+    if (ttsModelCooldownUntil[ttsModel] && now < ttsModelCooldownUntil[ttsModel]) {
+      continue;
+    }
     try {
       const promptText =
         ttsModel === 'gemini-2.5-flash-preview-tts'
           ? `Read the following text aloud verbatim without adding any extra words:\n\n${cacheKey}`
           : cacheKey;
 
-      const ttsRes = await ai.models.generateContent({
+      const ttsRes = await audioAi.models.generateContent({
         model: ttsModel,
         contents: [{ role: 'user', parts: [{ text: promptText }] }],
         config: {
@@ -820,22 +890,12 @@ async function synthesizeZoyaSpeech(ai: GoogleGenAI, text: string): Promise<stri
         return audioData;
       }
     } catch (e: any) {
-      const msgStr = String(e?.message || e || '');
-      const isQuota =
-        e?.status === 429 ||
-        e?.code === 429 ||
-        msgStr.includes('429') ||
-        msgStr.includes('RESOURCE_EXHAUSTED');
-      if (isQuota) {
-        // Cooldown 30 mins for daily free-tier exhaustion, or 60s for per-minute rate limit
-        const isDaily = msgStr.includes('PerDay') || msgStr.includes('FreeTier');
-        ttsModelCooldownUntil[ttsModel] = Date.now() + (isDaily ? 30 * 60 * 1000 : 60 * 1000);
-      }
+      handleTtsError(ttsModel, e);
     }
   }
 
-  // Seamless fallback to Gemini Live API native audio using the exact same 'Zephyr' voice
-  const liveAudioData = await synthesizeViaLiveZephyr(ai, cacheKey);
+  // 3. Seamless fallback to Gemini Live API native audio ('gemini-4-live', Zephyr)
+  const liveAudioData = await synthesizeViaLiveZephyr(cacheKey);
   if (liveAudioData) {
     ttsCache[cacheKey] = liveAudioData;
     saveTtsCache();
@@ -853,63 +913,70 @@ async function generateWithFallback(
   responseMimeType?: string
 ) {
   const modelsToTry = [
-    'gemini-flash-lite-latest',
+    'gemini-helium',
     'gemini-3.5-flash-lite',
+    'gemini-flash-lite-latest',
     'gemini-3.1-flash-lite',
     'gemini-3-flash-preview',
   ];
   let lastErr: any = null;
-  const now = Date.now();
 
-  // Sort models so any model not currently in cooldown is tried first
-  const orderedModels = [
-    ...modelsToTry.filter(m => !textModelCooldownUntil[m] || now >= textModelCooldownUntil[m]),
-    ...modelsToTry.filter(m => textModelCooldownUntil[m] && now < textModelCooldownUntil[m]),
-  ];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const now = Date.now();
+    const availableModels = modelsToTry.filter(
+      m => !textModelCooldownUntil[m] || now >= textModelCooldownUntil[m]
+    );
+    const orderedModels = availableModels.length > 0 ? availableModels : modelsToTry;
 
-  for (const modelName of orderedModels) {
-    try {
-      const config: any = {
-        systemInstruction,
-      };
-      if (modelName === 'gemini-3.8-flash') {
-        config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+    let sawTransient429 = false;
+    for (const modelName of orderedModels) {
+      try {
+        const config: any = {
+          systemInstruction,
+        };
+        if (useTools) {
+          config.tools = ZOYA_TOOLS;
+        }
+        if (responseMimeType) {
+          config.responseMimeType = responseMimeType;
+        }
+
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents,
+          config,
+        });
+        return response;
+      } catch (err: any) {
+        lastErr = err;
+        const msgStr = String(err?.message || err || '');
+        const isQuota =
+          err?.status === 429 ||
+          err?.code === 429 ||
+          msgStr.includes('429') ||
+          msgStr.includes('RESOURCE_EXHAUSTED') ||
+          msgStr.includes('quota');
+
+        let cooldownMs = 20 * 1000;
+        const delayMatch = msgStr.match(/retryDelay"?:\s*"(\d+)s/);
+        if (delayMatch && delayMatch[1]) {
+          cooldownMs = Math.min(parseInt(delayMatch[1], 10) * 1000, 10 * 60 * 1000);
+        } else if (msgStr.includes('limit: 20') || msgStr.includes('PerDay')) {
+          cooldownMs = 30 * 60 * 1000;
+        } else if (isQuota) {
+          sawTransient429 = true;
+          cooldownMs = 15 * 1000;
+        }
+
+        textModelCooldownUntil[modelName] = Date.now() + cooldownMs;
       }
-      if (useTools) {
-        config.tools = ZOYA_TOOLS;
-      }
-      if (responseMimeType) {
-        config.responseMimeType = responseMimeType;
-      }
-
-      const response = await ai.models.generateContent({
-        model: modelName,
-        contents,
-        config,
-      });
-      return response;
-    } catch (err: any) {
-      lastErr = err;
-      const msgStr = String(err?.message || err || '');
-      const isQuota =
-        err?.status === 429 ||
-        err?.code === 429 ||
-        msgStr.includes('429') ||
-        msgStr.includes('RESOURCE_EXHAUSTED') ||
-        msgStr.includes('quota');
-
-      let cooldownMs = 60 * 1000;
-      const delayMatch = msgStr.match(/retryDelay"?:\s*"(\d+)s/);
-      if (delayMatch && delayMatch[1]) {
-        cooldownMs = Math.min(parseInt(delayMatch[1], 10) * 1000, 24 * 3600 * 1000);
-      } else if (msgStr.includes('limit: 20') || msgStr.includes('PerDay')) {
-        cooldownMs = 4 * 3600 * 1000;
-      } else if (isQuota) {
-        cooldownMs = 2 * 60 * 1000;
-      }
-
-      textModelCooldownUntil[modelName] = Date.now() + cooldownMs;
     }
+
+    if (attempt === 0 && sawTransient429) {
+      await new Promise(resolve => setTimeout(resolve, 750));
+      continue;
+    }
+    break;
   }
   throw lastErr;
 }

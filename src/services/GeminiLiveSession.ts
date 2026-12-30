@@ -1409,18 +1409,19 @@ export class GeminiLiveSession {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         activeBrowserUtterance = utterance;
-        utterance.rate = 1.08;
+        utterance.rate = 0.98;
         utterance.pitch = 1.0;
 
         const voices = window.speechSynthesis.getVoices();
         const preferredVoice =
           voices.find(
             v =>
-              (v.name.includes('Google') ||
+              (v.name.includes('Neural') ||
                 v.name.includes('Natural') ||
+                v.name.includes('Enhanced') ||
+                v.name.includes('Premium') ||
                 v.name.includes('Samantha') ||
-                v.name.includes('Zira') ||
-                v.name.includes('Female')) &&
+                v.name.includes('Google')) &&
               v.lang.startsWith('en')
           ) || voices.find(v => v.lang.startsWith('en'));
         if (preferredVoice) {

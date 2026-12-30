@@ -1,4 +1,4 @@
-import React, { useRef, useMemo, useState, useEffect } from 'react';
+import React, { useRef, useMemo, useState, useEffect, Component } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
@@ -8,6 +8,54 @@ import { MinimalCinematicHUD } from './hud/MinimalCinematicHUD';
 import { AssistantState, ReminderItem } from '../types';
 import { HudMessage } from '../hooks/useVoiceAssistant';
 import { getAdaptiveRenderProfile, computeResponsivePlanetLayout } from '../utils/deviceTier';
+
+function checkWebGLAvailable(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    const gl =
+      (canvas.getContext('webgl2', { failIfMajorPerformanceCaveat: false }) as WebGL2RenderingContext | null) ||
+      (canvas.getContext('webgl', { failIfMajorPerformanceCaveat: false }) as WebGLRenderingContext | null) ||
+      (canvas.getContext('experimental-webgl') as WebGLRenderingContext | null);
+    if (!gl) return false;
+    try {
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch {}
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+class WebGLCanvasBoundary extends Component<
+  { children: React.ReactNode; onError: () => void },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(err: unknown) {
+    console.warn('[AICore3D] WebGL Canvas fallback activated:', err);
+    this.props.onError();
+  }
+  render() {
+    return this.state.hasError ? null : this.props.children;
+  }
+}
+
+class PostProcessBoundary extends Component<{ children: React.ReactNode }, { hasError: boolean }> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch() {
+    // Skip Bloom gracefully if GPU/WebGL2 does not support HalfFloat render targets
+  }
+  render() {
+    return this.state.hasError ? null : this.props.children;
+  }
+}
 
 interface AICore3DProps {
   state: AssistantState;
@@ -437,7 +485,11 @@ export const AICore3D = React.memo(function AICore3D({
   onOpenReminders
 }: AICore3DProps) {
   const [profile, setProfile] = useState(() => getAdaptiveRenderProfile());
+  const [webglAvailable] = useState(() => checkWebGLAvailable());
   const [contextLost, setContextLost] = useState(false);
+  const [canvasFailed, setCanvasFailed] = useState(false);
+
+  const showFallbackOrb = !webglAvailable || contextLost || canvasFailed;
 
   useEffect(() => {
     let orientTimer = 0;
@@ -468,82 +520,111 @@ export const AICore3D = React.memo(function AICore3D({
         }}
       />
 
-      {/* Full-bleed adaptive 3D WebGL Deep Space Canvas (auto-scales for low-end phones to desktops) */}
-      {!contextLost && (
-        <Canvas
-          camera={{ position: [0, 0, profile.cameraBaseDistance], fov: 42 }}
-          dpr={profile.dpr}
-          gl={{
-            antialias: profile.antialias,
-            alpha: false,
-            powerPreference: profile.tier === 'low' ? 'low-power' : 'high-performance'
-          }}
-          onCreated={({ gl }) => {
-            const canvas = gl.domElement;
-            const handleLost = (e: Event) => {
-              e.preventDefault();
-              setContextLost(true);
-            };
-            const handleRestored = () => setContextLost(false);
-            canvas.addEventListener('webglcontextlost', handleLost, false);
-            canvas.addEventListener('webglcontextrestored', handleRestored, false);
-          }}
-          className="touch-none"
-        >
-          <color attach="background" args={['#000000']} />
-          <fog attach="fog" args={['#000000', 10, 56]} />
+      {/* Full-bleed adaptive 3D WebGL Deep Space Canvas (protected by ErrorBoundary so it never white-screens) */}
+      {!showFallbackOrb && (
+        <WebGLCanvasBoundary onError={() => setCanvasFailed(true)}>
+          <Canvas
+            camera={{ position: [0, 0, profile.cameraBaseDistance], fov: 42 }}
+            dpr={profile.dpr}
+            gl={{
+              antialias: profile.antialias,
+              alpha: false,
+              powerPreference: profile.tier === 'low' ? 'low-power' : 'high-performance'
+            }}
+            onCreated={({ gl }) => {
+              const canvas = gl.domElement;
+              const handleLost = (e: Event) => {
+                e.preventDefault();
+                setContextLost(true);
+              };
+              const handleRestored = () => setContextLost(false);
+              canvas.addEventListener('webglcontextlost', handleLost, false);
+              canvas.addEventListener('webglcontextrestored', handleRestored, false);
+            }}
+            className="touch-none"
+          >
+            <color attach="background" args={['#000000']} />
+            <fog attach="fog" args={['#000000', 10, 56]} />
 
-          {/* Crisp fine deep-space starfield */}
-          <DeepSpaceStarfield
-            outputAnalyser={outputAnalyser}
-            state={state}
-            count={profile.starCount}
-          />
+            {/* Crisp fine deep-space starfield */}
+            <DeepSpaceStarfield
+              outputAnalyser={outputAnalyser}
+              state={state}
+              count={profile.starCount}
+            />
 
-          {/* Delicate floating cosmic micro-dust */}
-          <AmbientSpaceDust
-            outputAnalyser={outputAnalyser}
-            state={state}
-            count={profile.ambientDustCount}
-          />
+            {/* Delicate floating cosmic micro-dust */}
+            <AmbientSpaceDust
+              outputAnalyser={outputAnalyser}
+              state={state}
+              count={profile.ambientDustCount}
+            />
 
-          {/* Permanent pure-white morphing planet core */}
-          <AICore
-            state={state}
-            analyser={analyser}
-            outputAnalyser={outputAnalyser}
-            toggleConnection={toggleConnection}
-            sphereSegments={profile.sphereSegments}
-            atmoSegments={profile.atmoSegments}
-            dustCount={profile.dustCount}
-            reducedMotion={profile.reducedMotion}
-          />
+            {/* Permanent pure-white morphing planet core */}
+            <AICore
+              state={state}
+              analyser={analyser}
+              outputAnalyser={outputAnalyser}
+              toggleConnection={toggleConnection}
+              sphereSegments={profile.sphereSegments}
+              atmoSegments={profile.atmoSegments}
+              dustCount={profile.dustCount}
+              reducedMotion={profile.reducedMotion}
+            />
 
-          {/* Skip heavy postprocessing bloom on low-end devices so they stay smooth & cool */}
-          {profile.enableBloom && (
-            <EffectComposer multisampling={0}>
-              <Bloom
-                mipmapBlur
-                luminanceThreshold={0.58}
-                luminanceSmoothing={0.85}
-                intensity={0.42}
-              />
-            </EffectComposer>
-          )}
+            {/* Isolated postprocessing bloom so older mobile GPUs stay safe */}
+            {profile.enableBloom && (
+              <PostProcessBoundary>
+                <EffectComposer multisampling={0}>
+                  <Bloom
+                    mipmapBlur
+                    luminanceThreshold={0.72}
+                    luminanceSmoothing={0.9}
+                    intensity={0.34}
+                  />
+                </EffectComposer>
+              </PostProcessBoundary>
+            )}
 
-          {/* Smooth touch/mouse orbit controls */}
-          <SmoothCameraRig reducedMotion={profile.reducedMotion} />
-        </Canvas>
+            {/* Smooth touch/mouse orbit controls */}
+            <SmoothCameraRig reducedMotion={profile.reducedMotion} />
+          </Canvas>
+        </WebGLCanvasBoundary>
       )}
 
-      {/* Lightweight fallback sphere if low-memory WebGL context is ever lost */}
-      {contextLost && (
-        <button
-          type="button"
-          onClick={toggleConnection}
-          aria-label="Activate NEC"
-          className="absolute inset-0 m-auto w-[clamp(7rem,26vmin,12rem)] h-[clamp(7rem,26vmin,12rem)] rounded-full bg-gradient-to-br from-white via-zinc-300 to-zinc-700 shadow-[0_0_80px_rgba(255,255,255,0.22)] cursor-pointer"
-        />
+      {/* Sleek animated pearl fallback orb if WebGL is unavailable or context is lost */}
+      {showFallbackOrb && (
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <div className="relative flex items-center justify-center">
+            <div
+              className={`absolute w-[clamp(10rem,36vmin,17rem)] h-[clamp(10rem,36vmin,17rem)] rounded-full border border-white/15 transition-transform duration-700 ${
+                state === 'SPEAKING' || state === 'LISTENING' || state === 'THINKING'
+                  ? 'scale-110 opacity-80 animate-pulse'
+                  : 'scale-100 opacity-40'
+              }`}
+            />
+            <button
+              type="button"
+              onClick={toggleConnection}
+              aria-label="Activate NEC"
+              className={`pointer-events-auto relative w-[clamp(7rem,26vmin,12rem)] h-[clamp(7rem,26vmin,12rem)] rounded-full cursor-pointer transition-transform duration-500 ${
+                state === 'SPEAKING'
+                  ? 'scale-105'
+                  : state === 'LISTENING'
+                  ? 'scale-[1.03]'
+                  : 'scale-100'
+              }`}
+              style={{
+                background:
+                  'radial-gradient(circle at 35% 30%, #ffffff 0%, #e4e7ec 42%, #8d939e 75%, #23262d 100%)',
+                boxShadow:
+                  state === 'SPEAKING' || state === 'LISTENING'
+                    ? '0 0 90px rgba(255,255,255,0.34), inset -12px -18px 34px rgba(0,0,0,0.45)'
+                    : '0 0 65px rgba(255,255,255,0.2), inset -12px -18px 34px rgba(0,0,0,0.45)'
+              }}
+            />
+          </div>
+        </div>
       )}
 
       {/* Clean Floating Liquid-Glass HUD Overlay */}
