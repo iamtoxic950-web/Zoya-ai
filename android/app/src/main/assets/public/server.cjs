@@ -27,7 +27,7 @@ var server_exports = {};
 module.exports = __toCommonJS(server_exports);
 var import_express = __toESM(require("express"), 1);
 var import_path = __toESM(require("path"), 1);
-var import_vite = require("vite");
+var import_os = __toESM(require("os"), 1);
 var import_ws = require("ws");
 var import_genai = require("@google/genai");
 var import_http = __toESM(require("http"), 1);
@@ -433,7 +433,7 @@ Be high-energy, witty, quick with light banter, humorous, and delightfully sarca
   }
 }
 var STARTUP_TEXT = "Allow me to introduce myself. I am NEC, a virtual artificial intelligence. I am online and ready to assist you around the clock. Importing all preferences and neural memories. System is now fully operational.";
-var TTS_CACHE_FILE = import_path.default.join(process.cwd(), ".tts_cache.json");
+var TTS_CACHE_FILE = import_path.default.join(import_os.default.tmpdir(), "nec-tts-cache.json");
 var ttsCache = {};
 try {
   if (import_fs.default.existsSync(TTS_CACHE_FILE)) {
@@ -445,17 +445,18 @@ try {
 function saveTtsCache() {
   try {
     const keys = Object.keys(ttsCache);
-    if (keys.length > 20) {
+    if (keys.length > 6) {
       const trimmed = {};
       if (ttsCache[STARTUP_TEXT]) {
         trimmed[STARTUP_TEXT] = ttsCache[STARTUP_TEXT];
       }
-      for (const k of keys.slice(-15)) {
+      for (const k of keys.slice(-5)) {
         trimmed[k] = ttsCache[k];
       }
       ttsCache = trimmed;
     }
-    import_fs.default.writeFileSync(TTS_CACHE_FILE, JSON.stringify(ttsCache));
+    void import_fs.default.promises.writeFile(TTS_CACHE_FILE, JSON.stringify(ttsCache)).catch(() => {
+    });
   } catch {
   }
 }
@@ -1619,7 +1620,8 @@ Respond in strict JSON format only.`;
     });
   });
   if (process.env.NODE_ENV !== "production") {
-    const vite = await (0, import_vite.createServer)({
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa"
     });
