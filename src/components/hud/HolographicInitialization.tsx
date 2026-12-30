@@ -13,7 +13,7 @@ const INIT_MODULES = [
   { id: 'SYS.PERF', label: 'MEMORY ALLOCATION', desc: 'Dynamic heap initialized' },
   { id: 'SYS.NOTIF', label: 'EVENT DISPATCHER', desc: 'Signal protocols verified' },
   { id: 'SYS.VOICE', label: 'NEURAL AUDIO ENGINE', desc: 'Spectral VAD online' },
-  { id: 'SYS.CORE', label: 'ZOYA AI KERNEL', desc: 'Core consciousness online' },
+  { id: 'SYS.CORE', label: 'NEC AI KERNEL', desc: 'Core consciousness online' },
 ];
 
 export function HolographicInitialization({ onComplete }: Props) {

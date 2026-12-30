@@ -1,6 +1,6 @@
 import express from 'express';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
+import os from 'os';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Modality, Type, ThinkingLevel } from '@google/genai';
 import http from 'http';
@@ -460,8 +460,8 @@ function getPersonalityInstruction(mode: string = 'Default Zoya'): string {
 
 const STARTUP_TEXT = "Allow me to introduce myself. I am NEC, a virtual artificial intelligence. I am online and ready to assist you around the clock. Importing all preferences and neural memories. System is now fully operational.";
 
-// Persistent TTS cache on disk + in-memory to preserve daily TTS quota across restarts
-const TTS_CACHE_FILE = path.join(process.cwd(), '.tts_cache.json');
+// Store runtime TTS cache in OS temp directory so it never bloats the workspace or builds
+const TTS_CACHE_FILE = path.join(os.tmpdir(), 'nec-tts-cache.json');
 let ttsCache: Record<string, string> = {};
 try {
   if (fs.existsSync(TTS_CACHE_FILE)) {
@@ -474,18 +474,18 @@ try {
 function saveTtsCache() {
   try {
     const keys = Object.keys(ttsCache);
-    if (keys.length > 20) {
+    if (keys.length > 6) {
       const trimmed: Record<string, string> = {};
       // Always keep STARTUP_TEXT in cache
       if (ttsCache[STARTUP_TEXT]) {
         trimmed[STARTUP_TEXT] = ttsCache[STARTUP_TEXT];
       }
-      for (const k of keys.slice(-15)) {
+      for (const k of keys.slice(-5)) {
         trimmed[k] = ttsCache[k];
       }
       ttsCache = trimmed;
     }
-    fs.writeFileSync(TTS_CACHE_FILE, JSON.stringify(ttsCache));
+    void fs.promises.writeFile(TTS_CACHE_FILE, JSON.stringify(ttsCache)).catch(() => {});
   } catch {
     // Ignore disk cache write errors
   }
@@ -1850,6 +1850,7 @@ Respond in strict JSON format only.`;
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

@@ -275,7 +275,7 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
         className="absolute inset-0 w-full h-full pointer-events-none"
       />
 
-      {/* Center Interactive Zoya Core */}
+      {/* Center Interactive NEC Core */}
       <div
         onClick={handleClickCore}
         className="relative z-10 flex flex-col items-center justify-center cursor-pointer group"
@@ -496,7 +496,7 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
           transition={{ duration: isExpanding ? 0.35 : 0.9, delay: isExpanding ? 0 : 0.2 }}
         >
           <span className="text-[12px] sm:text-[13px] font-sans font-light tracking-[0.42em] text-white/85 uppercase group-hover:text-white group-hover:tracking-[0.48em] transition-all">
-            Tap to start Zoya
+            Tap to start NEC
           </span>
         </motion.div>
       </div>

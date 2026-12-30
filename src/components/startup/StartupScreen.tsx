@@ -42,10 +42,10 @@ export function StartupScreen({ onActivated }: StartupScreenProps) {
       setSubText('SYS.VERSION 4.8 // PROTOCOL ACTIVE');
     }, 1800);
 
-    // Stage 3: Zoya System Boot
+    // Stage 3: NEC System Boot
     const t3 = setTimeout(() => {
       setStep(3);
-      typeText('ZOYA', setDisplayText);
+      typeText('NEC', setDisplayText);
       setSubText('PERSONAL ARTIFICIAL INTELLIGENCE');
       setReadyForTap(true);
     }, 3200);

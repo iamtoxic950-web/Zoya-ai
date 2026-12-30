@@ -2,7 +2,6 @@ import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Menu, Bell } from 'lucide-react';
 import { AssistantState, ReminderItem } from '../../types';
-import { VoiceVisualizer } from '../VoiceVisualizer';
 import { SpeechSubtitleHUD } from './SpeechSubtitleHUD';
 import { HudMessage } from '../../hooks/useVoiceAssistant';
 import { NecMark } from '../NecMark';
@@ -52,8 +51,6 @@ function getCompactStatus(state: AssistantState): string {
 
 export function MinimalCinematicHUD({
   state,
-  analyser,
-  outputAnalyser,
   isConnected,
   isMicActive,
   requestMicAccess,
@@ -175,8 +172,8 @@ export function MinimalCinematicHUD({
         </AnimatePresence>
       </div>
 
-      {/* Bottom Live Transcript / Clean State Subtitle, Waveform & Subtle NEC Signature */}
-      <div className="w-full flex flex-col items-center gap-2.5 pointer-events-none z-50 max-w-md mx-auto">
+      {/* Bottom Live Transcript / Clean State Subtitle & Subtle NEC Signature */}
+      <div className="w-full flex flex-col items-center gap-2 pointer-events-none z-50 max-w-md mx-auto">
         {liveTranscript ? (
           <motion.div
             initial={{ opacity: 0, y: 6 }}
@@ -187,17 +184,6 @@ export function MinimalCinematicHUD({
           </motion.div>
         ) : (
           <SpeechSubtitleHUD state={state} />
-        )}
-
-        {isConnected && (
-          <div className="w-32 h-3 flex items-center justify-center opacity-70">
-            <VoiceVisualizer
-              analyser={analyser}
-              outputAnalyser={outputAnalyser}
-              isActive={isConnected}
-              state={state}
-            />
-          </div>
         )}
 
         <NecMark size="xs" className="mt-0.5 text-white/70 opacity-75" />

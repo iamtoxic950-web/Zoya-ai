@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AssistantState } from '../types';
-import { VoiceVisualizer } from './VoiceVisualizer';
 
 interface Props {
   state: AssistantState;
@@ -84,10 +83,10 @@ export function CommandCenterHud({ state, logs, pipelineStage, analyser, outputA
   return (
     <div className="absolute inset-0 pointer-events-none z-40 overflow-hidden font-mono text-cyan-500 p-2 sm:p-6">
 
-      {/* ZOYA IDENTITY & TIME (TOP CENTER) */}
+      {/* NEC IDENTITY & TIME (TOP CENTER) */}
       <div className="absolute top-4 sm:top-8 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none z-50">
         <div className="text-2xl sm:text-4xl font-bold tracking-[0.5em] text-cyan-300 drop-shadow-[0_0_10px_rgba(0,229,255,0.8)]" style={{ fontFamily: 'monospace' }}>
-          ZOYA
+          NEC
         </div>
         <div className="text-[6px] sm:text-[8px] tracking-[0.4em] text-cyan-500/80 mt-1 uppercase" style={{ fontFamily: 'monospace' }}>
           PERSONAL ARTIFICIAL INTELLIGENCE
@@ -126,10 +125,7 @@ export function CommandCenterHud({ state, logs, pipelineStage, analyser, outputA
         <HudPanel title="SYS.VOICE" collapsible={false}>
           <div className="flex flex-col items-center gap-2">
              <div className="text-[9px] sm:text-xs tracking-[0.3em] animate-pulse text-cyan-300">
-               {state === 'LISTENING' ? 'LISTENING...' : state === 'THINKING' ? 'PROCESSING...' : state === 'SPEAKING' ? 'ZOYA SPEAKING...' : 'IDLE'}
-             </div>
-             <div className="w-full h-12">
-                <VoiceVisualizer analyser={analyser} outputAnalyser={outputAnalyser} isActive={isConnected} state={state} />
+               {state === 'LISTENING' ? 'LISTENING...' : state === 'THINKING' ? 'PROCESSING...' : state === 'SPEAKING' ? 'NEC SPEAKING...' : 'IDLE'}
              </div>
           </div>
         </HudPanel>
@@ -171,7 +167,7 @@ export function CommandCenterHud({ state, logs, pipelineStage, analyser, outputA
 
       {/* BOTTOM CENTER (CORE STATUS / EVENTS) */}
       <div className="absolute bottom-4 sm:bottom-8 left-1/2 -translate-x-1/2 flex flex-col items-center gap-4 w-[280px] sm:w-[400px] pointer-events-auto z-50">
-        <HudPanel title="ZOYA CORE" collapsible={false}>
+        <HudPanel title="NEC CORE" collapsible={false}>
           <div className="flex items-center justify-center gap-3">
             <div className={`w-3 h-3 rounded-full ${state !== 'DISCONNECTED' && state !== 'ERROR' ? 'bg-cyan-400 drop-shadow-[0_0_5px_rgba(0,229,255,1)] animate-pulse' : 'bg-red-500'}`} />
             <span className="text-xs sm:text-sm tracking-widest text-cyan-300 uppercase font-bold">

@@ -426,7 +426,7 @@ export function AIOrb({ state, onClick, isBooting = false, analyser, outputAnaly
                 fontFamily: 'monospace'
               }}
               animate={{ opacity: (!isBooting && (state === 'DISCONNECTED' || state === 'CONNECTING' || state === 'ERROR')) ? 0.9 : 0 }}
-            >ZOYA</motion.p>
+            >NEC</motion.p>
           </div>
        </div>
        <div className="absolute -top-10 left-1/2 -translate-x-1/2 z-20 pointer-events-none">

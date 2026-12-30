@@ -265,7 +265,7 @@ export const ZoyaStartingNote = React.memo(function ZoyaStartingNote({
         className="fixed top-6 left-6 sm:top-8 sm:left-9 z-10 pointer-events-none"
       >
         <span className="text-[13px] font-sans font-medium tracking-[0.38em] text-white/85 uppercase">
-          Zoya
+          NEC
         </span>
       </motion.div>
     </motion.div>

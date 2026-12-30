@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AssistantState } from '../../types';
-import { VoiceVisualizer } from '../VoiceVisualizer';
 import { CommandHUD } from './CommandHUD';
 import { SpeechSubtitleHUD } from './SpeechSubtitleHUD';
 import { HudMessage } from '../../hooks/useVoiceAssistant';
@@ -117,7 +116,7 @@ export function SystemHUD({
         <div className="flex flex-col pointer-events-auto">
           <div className="flex items-center gap-2">
             <span className="text-xl sm:text-2xl font-bold tracking-[0.4em] text-cyan-300 drop-shadow-[0_0_10px_rgba(0,229,255,0.8)]">
-              ZOYA
+              NEC
             </span>
             <span className="text-[8px] px-1.5 py-0.5 rounded border border-cyan-500/40 text-cyan-300 tracking-widest bg-cyan-950/40">
               AI v4.8
@@ -233,9 +232,6 @@ export function SystemHUD({
                   </button>
                 )}
               </div>
-              <div className="w-full h-8 flex items-center justify-center">
-                <VoiceVisualizer analyser={analyser} outputAnalyser={outputAnalyser} isActive={isConnected} state={state} />
-              </div>
             </div>
           </HudPanel>
 
@@ -331,7 +327,7 @@ export function SystemHUD({
                 type="text"
                 value={promptText}
                 onChange={(e) => setPromptText(e.target.value)}
-                placeholder="TYPE OR SPEAK COMMAND TO ZOYA..."
+                placeholder="TYPE OR SPEAK COMMAND TO NEC..."
                 className="w-full bg-[#000f18]/80 border border-cyan-500/40 rounded px-3 py-1.5 text-[10px] sm:text-[11px] text-cyan-200 placeholder:text-cyan-700 font-mono tracking-wider focus:outline-none focus:border-amber-400 focus:shadow-[0_0_12px_rgba(255,179,0,0.25)]"
               />
               <button

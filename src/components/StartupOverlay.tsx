@@ -110,7 +110,7 @@ export function StartupOverlay({ onComplete, appState, isBooting }: StartupOverl
              </motion.div>
 
              <div className="font-mono text-cyan-400 text-sm tracking-widest text-left space-y-3 w-80">
-                <p className="text-cyan-200 mb-6 font-bold text-center">INITIALIZING ZOYA...</p>
+                <p className="text-cyan-200 mb-6 font-bold text-center">INITIALIZING NEC...</p>
                 
                 <BootLine label="AUDIO SYSTEM" status={phase !== 'INIT' ? 'ONLINE' : '...'} active={phase !== 'INIT'} />
                 <BootLine label="VOICE ENGINE" status={['VOICE', 'MEMORY', 'LIVE', 'CORE', 'ONLINE'].includes(phase) ? 'ONLINE' : '...'} active={['VOICE', 'MEMORY', 'LIVE', 'CORE', 'ONLINE'].includes(phase)} />
@@ -131,7 +131,7 @@ export function StartupOverlay({ onComplete, appState, isBooting }: StartupOverl
                    className="mt-12 text-2xl font-bold text-white tracking-[0.3em] uppercase"
                    style={{ textShadow: '0 0 20px rgba(0,255,255,0.8)' }}
                  >
-                   ZOYA CORE ONLINE
+                   NEC CORE ONLINE
                  </motion.div>
                )}
              </AnimatePresence>
