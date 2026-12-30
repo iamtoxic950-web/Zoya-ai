@@ -77,7 +77,7 @@ class ZoyaForegroundService : Service() {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Zoya AI Active")
+            .setContentTitle("NEC Active")
             .setContentText("Neural assistant online. Voice & quick actions ready.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(pendingIntent)
@@ -120,10 +120,10 @@ class ZoyaForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Zoya Assistant Service",
+                "NEC Assistant Service",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps Zoya voice assistant responsive in the background."
+                description = "Keeps NEC voice assistant responsive in the background."
                 setShowBadge(false)
             }
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

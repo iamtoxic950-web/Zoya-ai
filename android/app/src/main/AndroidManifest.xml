@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Android 11+ package visibility so Zoya can detect & directly pair with MacroDroid -->
+    <queries>
+        <package android:name="com.arlosoft.macrodroid" />
+        <intent>
+            <action android:name="com.zoya.app.ACTION_MACRODROID_COMMAND" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -28,9 +36,9 @@
             android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths"></meta-data>        
+                android:resource="@xml/file_paths"></meta-data>
         </provider>
-        
+
         <!-- Legitimate Assistant Accessibility Service Declaration -->
         <service android:name=".ZoyaAccessibilityService"
                  android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
@@ -55,6 +63,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!-- Local Memory Backup Storage Permissions (Android 10 and below; Android 11+ uses app-private scoped storage) -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
 
     <!-- Foreground Service & Notifications -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

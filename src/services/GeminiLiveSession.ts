@@ -2,7 +2,7 @@ import { pcmToWavBase64, base64ToPcm } from '../utils/audio';
 import { AssistantState } from '../types';
 import { memoryService } from './MemoryService';
 import { getAudioContext, unlockAudioContext } from '../utils/sfx';
-import { auth } from '../lib/firebase';
+import { getLocalDeviceId } from './LocalDeviceStorage';
 import { getLiveWebSocketUrl, getApiEndpoint } from '../config/api';
 import { ZoyaNativeBridge, isNativeAndroid } from './ZoyaNativeBridge';
 
@@ -14,7 +14,9 @@ interface QueuedAudioChunk {
   base64Pcm: string;
 }
 
-const MAX_RECONNECT_ATTEMPTS = 3;
+const MAX_RECONNECT_ATTEMPTS = 6;
+const WS_CONNECT_TIMEOUT_MS = 10000;
+const WS_KEEPALIVE_INTERVAL_MS = 25000;
 
 // Module-level singletons to guarantee strictly ONE active session, ONE shared output AudioContext,
 // ONE active playback node at any time, monotonic session/response IDs, and ONE startup greeting.
@@ -124,6 +126,8 @@ export class GeminiLiveSession {
 
   private thinkingSafetyTimer: any = null;
   private wsReconnectTimer: any = null;
+  private wsConnectTimeoutTimer: any = null;
+  private wsKeepaliveTimer: any = null;
   private browserSpeechSafetyTimer: any = null;
   private chunkPlaybackSafetyTimer: any = null;
 
@@ -230,7 +234,7 @@ export class GeminiLiveSession {
         listening: resolvedState === 'LISTENING',
         speaking: resolvedState === 'SPEAKING',
         processing: resolvedState === 'THINKING',
-        statusText: `ZOYA ${resolvedState}`
+        statusText: `NEC ${resolvedState}`
       }).catch(() => {});
     }
   }
@@ -798,6 +802,14 @@ export class GeminiLiveSession {
       clearTimeout(this.wsReconnectTimer);
       this.wsReconnectTimer = null;
     }
+    if (this.wsConnectTimeoutTimer) {
+      clearTimeout(this.wsConnectTimeoutTimer);
+      this.wsConnectTimeoutTimer = null;
+    }
+    if (this.wsKeepaliveTimer) {
+      clearInterval(this.wsKeepaliveTimer);
+      this.wsKeepaliveTimer = null;
+    }
     this.isReconnecting = false;
     this.activeSocketId++;
     if (this.ws) {
@@ -854,7 +866,7 @@ export class GeminiLiveSession {
     this.cleanupWebSocket();
 
     if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-      this.failSessionWithError('Connection lost. Click RETRY to reconnect.');
+      this.failSessionWithError('Server unreachable right now. Check connection or Server URL in Settings.');
       return;
     }
 
@@ -863,7 +875,7 @@ export class GeminiLiveSession {
     this.setAuthoritativeState('CONNECTING');
 
     const expectedSessionId = this.sessionId;
-    const delayMs = Math.round(900 * Math.pow(1.5, this.reconnectAttempts - 1));
+    const delayMs = Math.min(8000, Math.round(900 * Math.pow(1.6, this.reconnectAttempts - 1)));
     this.wsReconnectTimer = setTimeout(() => {
       this.wsReconnectTimer = null;
       this.isReconnecting = false;
@@ -895,7 +907,29 @@ export class GeminiLiveSession {
         const ws = new WebSocket(wsUrl);
         this.ws = ws;
 
+        // Guard against hung WebSocket handshakes (e.g. cold-starting or stalled proxy)
+        this.wsConnectTimeoutTimer = setTimeout(() => {
+          this.wsConnectTimeoutTimer = null;
+          if (
+            this.isCurrentSession() &&
+            this.sessionId === expectedSessionId &&
+            this.activeSocketId === socketId &&
+            this.ws === ws &&
+            ws.readyState === WebSocket.CONNECTING
+          ) {
+            settle();
+            try {
+              ws.close();
+            } catch {}
+            this.handleUnexpectedDisconnectAndReconnect();
+          }
+        }, WS_CONNECT_TIMEOUT_MS);
+
         ws.onopen = () => {
+          if (this.wsConnectTimeoutTimer) {
+            clearTimeout(this.wsConnectTimeoutTimer);
+            this.wsConnectTimeoutTimer = null;
+          }
           if (
             !this.isCurrentSession() ||
             this.sessionId !== expectedSessionId ||
@@ -917,17 +951,19 @@ export class GeminiLiveSession {
           this.isReconnecting = false;
           this.sessionError = null;
 
-          if (ws.readyState === WebSocket.OPEN) {
-            // Send Firebase ID token authentication message
-            const currentUser = auth.currentUser;
-            if (currentUser) {
-              currentUser.getIdToken().then((token) => {
-                if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
-                  ws.send(JSON.stringify({ type: 'auth', token }));
-                }
-              }).catch((e) => console.warn('[GeminiLiveSession] Token fetch error:', e));
+          // Keep the WebSocket alive through reverse proxies (Cloud Run / Render / Nginx)
+          if (this.wsKeepaliveTimer) {
+            clearInterval(this.wsKeepaliveTimer);
+          }
+          this.wsKeepaliveTimer = setInterval(() => {
+            if (this.isCurrentSession() && this.ws === ws && ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send(JSON.stringify({ type: 'PING' }));
+              } catch {}
             }
+          }, WS_KEEPALIVE_INTERVAL_MS);
 
+          if (ws.readyState === WebSocket.OPEN) {
             const cachedMemories = memoryService.getMemoriesList();
             if (cachedMemories.length > 0) {
               ws.send(
@@ -995,6 +1031,10 @@ export class GeminiLiveSession {
 
           try {
             const msg = JSON.parse(event.data);
+
+            if (msg.type === 'PONG' || msg.type === 'STATUS') {
+              return;
+            }
 
             if (msg.type === 'AUTH_SUCCESS') {
               console.log('[WebSocket] Successfully authenticated with backend user:', msg.uid);
@@ -1165,7 +1205,11 @@ export class GeminiLiveSession {
         await unlockAudioContext();
         if (!this.isCurrentSession() || this.sessionId !== expectedSessionId) return;
 
-        await this.requestMicrophoneAccess().catch(() => {});
+        // Open WebSocket immediately in parallel with microphone request so slow/denied mic never blocks connection
+        const wsTask = this.openWebSocketConnection();
+        const micTask = this.requestMicrophoneAccess().catch(() => {});
+
+        await Promise.all([wsTask, micTask]);
         if (!this.isCurrentSession() || this.sessionId !== expectedSessionId) return;
 
         if (sharedOutputAudioCtx && sharedOutputAudioCtx.state === 'suspended') {
@@ -1174,9 +1218,6 @@ export class GeminiLiveSession {
         if (this.inputAudioCtx && this.inputAudioCtx.state === 'suspended') {
           await this.inputAudioCtx.resume().catch(() => {});
         }
-        if (!this.isCurrentSession() || this.sessionId !== expectedSessionId) return;
-
-        await this.openWebSocketConnection();
       } finally {
         this.connectPromise = null;
       }
@@ -1422,12 +1463,10 @@ export class GeminiLiveSession {
   private async executeRestFallback(trimmed: string, expectedSessionId: number, expectedTurnId: number) {
     if (this.sessionId !== expectedSessionId || !this.isCurrentSession()) return;
 
-    const user = auth.currentUser;
-    const token = user ? await user.getIdToken().catch(() => null) : null;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Zoya-Device-Id': getLocalDeviceId()
+    };
 
     fetch(getApiEndpoint('/api/chat'), {
       method: 'POST',

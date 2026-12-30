@@ -48,7 +48,7 @@ class ZoyaFloatingHUD(private val context: Context) {
 
     fun isShowing(): Boolean = floatingView != null
 
-    fun show(initialStatus: String = "ZOYA AI"): Boolean {
+    fun show(initialStatus: String = "NEC"): Boolean {
         if (!hasOverlayPermission(context)) return false
         if (floatingView != null) {
             updateStatusText(initialStatus)
@@ -169,10 +169,10 @@ class ZoyaFloatingHUD(private val context: Context) {
 
         val displayText = when {
             status != null && status.isNotBlank() -> status
-            speaking -> "ZOYA SPEAKING..."
+            speaking -> "NEC SPEAKING..."
             processing -> "THINKING..."
             listening -> "LISTENING..."
-            else -> "ZOYA ONLINE"
+            else -> "NEC ONLINE"
         }
 
         pillText.text = displayText

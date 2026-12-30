@@ -22,6 +22,21 @@ export interface MacroDroidResult {
   message: string;
 }
 
+export interface MacroDroidStatus {
+  installed: boolean;
+  receiverReady: boolean;
+  available: boolean;
+  packageName: string;
+  action: string;
+}
+
+export interface StorageStatus {
+  granted: boolean;
+  scoped: boolean;
+  hasBackupFile: boolean;
+  path?: string;
+}
+
 export interface ZoyaNativeBridgePlugin {
   // Platform & Environment
   isAndroidPlatform(): Promise<{ isAndroid: boolean; platform: string }>;
@@ -30,6 +45,12 @@ export interface ZoyaNativeBridgePlugin {
   openAppSettings(): Promise<{ success: boolean }>;
   openAccessibilitySettings(): Promise<{ success: boolean }>;
   isAccessibilityServiceEnabled(): Promise<{ enabled: boolean }>;
+
+  // Device-Local Storage & Backup
+  getStorageStatus(): Promise<StorageStatus>;
+  requestStoragePermission(): Promise<{ granted: boolean; scoped: boolean }>;
+  saveLocalData(options: { data: string }): Promise<{ success: boolean; path?: string; message?: string }>;
+  loadLocalData(): Promise<{ success: boolean; data: string }>;
 
   // Overlay / Floating HUD Window Permission & Controls
   checkOverlayPermission(): Promise<{ granted: boolean }>;
@@ -43,8 +64,11 @@ export interface ZoyaNativeBridgePlugin {
   stopForegroundService(): Promise<{ success: boolean }>;
   isForegroundServiceRunning(): Promise<{ running: boolean }>;
 
-  // MacroDroid Automation Bridge
+  // MacroDroid Direct Pairing & Automation Bridge
   isMacroDroidAvailable(): Promise<{ available: boolean }>;
+  getMacroDroidStatus(): Promise<MacroDroidStatus>;
+  openMacroDroid(): Promise<{ success: boolean; opened: string; message: string }>;
+  testMacroDroidConnection(): Promise<MacroDroidResult>;
   executeMacroDroidCommand(payload: MacroDroidPayload): Promise<MacroDroidResult>;
 
   // Generic Function Dispatcher (Accessibility actions, apps, device status)
@@ -64,6 +88,18 @@ const ZoyaNativeBridge = registerPlugin<ZoyaNativeBridgePlugin>('ZoyaAndroidBrid
     },
     async isAccessibilityServiceEnabled() {
       return { enabled: false };
+    },
+    async getStorageStatus() {
+      return { granted: true, scoped: true, hasBackupFile: false };
+    },
+    async requestStoragePermission() {
+      return { granted: true, scoped: true };
+    },
+    async saveLocalData() {
+      return { success: false };
+    },
+    async loadLocalData() {
+      return { success: false, data: '' };
     },
     async checkOverlayPermission() {
       return { granted: false };
@@ -92,6 +128,29 @@ const ZoyaNativeBridge = registerPlugin<ZoyaNativeBridgePlugin>('ZoyaAndroidBrid
     async isMacroDroidAvailable() {
       return { available: false };
     },
+    async getMacroDroidStatus() {
+      return {
+        installed: false,
+        receiverReady: false,
+        available: false,
+        packageName: 'com.arlosoft.macrodroid',
+        action: 'com.zoya.app.ACTION_MACRODROID_COMMAND'
+      };
+    },
+    async openMacroDroid() {
+      return {
+        success: false,
+        opened: 'none',
+        message: 'MacroDroid pairing is available in the Android APK.'
+      };
+    },
+    async testMacroDroidConnection() {
+      return {
+        success: false,
+        action: 'PING_TEST',
+        message: 'MacroDroid pairing is available in the Android APK.'
+      };
+    },
     async executeMacroDroidCommand(payload: MacroDroidPayload) {
       return {
         success: false,
@@ -100,10 +159,11 @@ const ZoyaNativeBridge = registerPlugin<ZoyaNativeBridgePlugin>('ZoyaAndroidBrid
       };
     },
     async dispatchFunction(options: { name: string; args?: any }) {
-      return { result: { message: `Web mock: ${options.name}` } };
+      return { result: { message: `Web fallback: ${options.name}` } };
     }
   }
 });
 
 export { ZoyaNativeBridge };
-export const isNativeAndroid = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+export const isNativeAndroid = () =>
+  Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';

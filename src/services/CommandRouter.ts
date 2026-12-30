@@ -26,7 +26,7 @@ export function routeCommandIntent(text: string): CommandIntent {
   const norm = text.toLowerCase().trim();
 
   // 1. OPEN_APP: "open youtube", "launch spotify", "open whatsapp", "start camera"
-  const openAppMatch = norm.match(/^(?:zoya\s*,?\s*)?(?:please\s+)?(?:open|launch|start|run)\s+(?:the\s+)?([a-z0-9\s]+?)(?:\s+app)?$/i);
+  const openAppMatch = norm.match(/^(?:(?:nec|zoya)\s*,?\s*)?(?:please\s+)?(?:open|launch|start|run)\s+(?:the\s+)?([a-z0-9\s]+?)(?:\s+app)?$/i);
   if (openAppMatch && openAppMatch[1]) {
     const rawTarget = openAppMatch[1].trim();
     // Exclude settings / url / flashlight triggers

@@ -18,7 +18,7 @@ export function VoiceVisualizer({ analyser, outputAnalyser, isActive, state }: V
 
     const canvas = canvasRef.current;
     if (!canvas) return;
-        
+
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -27,53 +27,48 @@ export function VoiceVisualizer({ analyser, outputAnalyser, isActive, state }: V
 
     const draw = () => {
       requestRef.current = requestAnimationFrame(draw);
-            
+
       currentAnalyser.getByteFrequencyData(dataArray);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-            
-      const barWidth = 4;
-      const gap = 4;
+
+      const barWidth = 3;
+      const gap = 5;
       const numBars = Math.floor(canvas.width / (barWidth + gap));
-      const step = Math.floor(bufferLength / numBars);
-            
+      const step = Math.max(1, Math.floor(bufferLength / numBars));
+
       const totalWidth = numBars * (barWidth + gap) - gap;
       let x = (canvas.width - totalWidth) / 2;
 
       const gradient = ctx.createLinearGradient(0, canvas.height, 0, 0);
       if (state === 'SPEAKING') {
-        gradient.addColorStop(0, '#cbd5e1');
-        gradient.addColorStop(1, '#ffffff');
+        gradient.addColorStop(0, 'rgba(255, 255, 255, 0.4)');
+        gradient.addColorStop(1, 'rgba(255, 255, 255, 0.98)');
       } else if (state === 'THINKING') {
-        gradient.addColorStop(0, '#7e22ce');
-        gradient.addColorStop(1, '#c084fc');
+        gradient.addColorStop(0, 'rgba(255, 255, 255, 0.2)');
+        gradient.addColorStop(1, 'rgba(255, 255, 255, 0.72)');
       } else if (state === 'LISTENING') {
-        gradient.addColorStop(0, '#f59e0b');
-        gradient.addColorStop(1, '#ffd54f');
+        gradient.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+        gradient.addColorStop(1, 'rgba(255, 255, 255, 0.88)');
       } else {
-        gradient.addColorStop(0, '#008b99');
-        gradient.addColorStop(1, '#00e5ff');
+        gradient.addColorStop(0, 'rgba(255, 255, 255, 0.15)');
+        gradient.addColorStop(1, 'rgba(255, 255, 255, 0.5)');
       }
-            
+
       ctx.fillStyle = gradient;
 
       for (let i = 0; i < numBars; i++) {
-        // Average the frequency data for this segment
         let sum = 0;
         for (let j = 0; j < step; j++) {
-            sum += dataArray[i * step + j];
+          sum += dataArray[i * step + j];
         }
         const avg = sum / step;
-                
-        // Map average frequency value to bar height, minimum height is 4px
         const barHeight = Math.max(4, (avg / 255.0) * canvas.height);
-                
-        const y = canvas.height - barHeight;
-                
-        // Draw rounded rectangle for bar
+        const y = (canvas.height - barHeight) / 2;
+
         ctx.beginPath();
         ctx.roundRect(x, y, barWidth, barHeight, 2);
         ctx.fill();
-                
+
         x += barWidth + gap;
       }
     };
@@ -88,7 +83,7 @@ export function VoiceVisualizer({ analyser, outputAnalyser, isActive, state }: V
   if (!isActive) return null;
 
   return (
-    <div className="w-full max-w-md h-20 mx-auto flex items-end justify-center">
+    <div className="w-full max-w-md h-20 mx-auto flex items-center justify-center">
       <canvas ref={canvasRef} width={400} height={80} className="w-full h-full" />
     </div>
   );

@@ -1,38 +1,45 @@
-import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
-  Settings,
   Radio,
   Menu,
   Volume2,
   Mic,
   Sparkles,
   Download,
-  Trash2,
+  Upload,
   RotateCcw,
   Check,
   CheckCircle2,
   Sliders,
   Database,
-  User as UserIcon,
-  LogIn,
-  LogOut,
-  ShieldCheck,
   Smartphone,
   Layers,
   Activity,
   Globe,
   ExternalLink,
-  Cpu
+  Cpu,
+  HardDrive,
+  Copy,
+  ChevronDown,
+  ChevronUp,
+  Send
 } from 'lucide-react';
 import { UserSettings, ZoyaPersonalityMode } from '../../types';
 import { settingsService } from '../../services/SettingsService';
 import { memoryService } from '../../services/MemoryService';
 import { chatHistoryService } from '../../services/ChatHistoryService';
 import { reminderService } from '../../services/ReminderService';
-import { useAuth } from '../../context/AuthContext';
-import { ZoyaNativeBridge, isNativeAndroid } from '../../services/ZoyaNativeBridge';
-import { zoyaAndroid } from '../../services/ZoyaAndroidService';
+import {
+  collectLocalBackup,
+  applyLocalBackup,
+  getLocalDeviceId
+} from '../../services/LocalDeviceStorage';
+import {
+  ZoyaNativeBridge,
+  isNativeAndroid,
+  MacroDroidStatus,
+  StorageStatus
+} from '../../services/ZoyaNativeBridge';
 import { getApiBaseUrl, setApiBaseUrl } from '../../config/api';
 
 interface SettingsViewProps {
@@ -40,58 +47,88 @@ interface SettingsViewProps {
   onOpenMenu: () => void;
 }
 
+const MACRODROID_ACTION = 'com.zoya.app.ACTION_MACRODROID_COMMAND';
+
 export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
-  const { user, uid, signInWithGoogle, signOut } = useAuth();
   const [settings, setSettings] = useState<UserSettings>(settingsService.getSettings());
-  const [saveToast, setSaveToast] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isMicTesting, setIsMicTesting] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Native Android & Bridge status state
+  // Native Android & Permissions state
   const isAndroid = isNativeAndroid();
   const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
   const [overlayGranted, setOverlayGranted] = useState(false);
   const [foregroundRunning, setForegroundRunning] = useState(false);
   const [hudActive, setHudActive] = useState(false);
+  const [storageStatus, setStorageStatus] = useState<StorageStatus>({
+    granted: true,
+    scoped: true,
+    hasBackupFile: false
+  });
+  const [macroStatus, setMacroStatus] = useState<MacroDroidStatus>({
+    installed: false,
+    receiverReady: false,
+    available: false,
+    packageName: 'com.arlosoft.macrodroid',
+    action: MACRODROID_ACTION
+  });
+  const [showMacroGuide, setShowMacroGuide] = useState(false);
   const [customApiUrl, setCustomApiUrl] = useState(getApiBaseUrl());
   const [isApiUrlEditing, setIsApiUrlEditing] = useState(false);
-  const [macroDroidAvailable, setMacroDroidAvailable] = useState<boolean | null>(null);
+
+  const deviceId = getLocalDeviceId();
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? null : prev));
+    }, 2600);
+  };
+
+  const refreshAndroidStatuses = () => {
+    if (!isAndroid) return;
+    ZoyaNativeBridge.isAccessibilityServiceEnabled()
+      .then((res) => setAccessibilityEnabled(Boolean(res.enabled)))
+      .catch(() => {});
+
+    ZoyaNativeBridge.checkOverlayPermission()
+      .then((res) => setOverlayGranted(Boolean(res.granted)))
+      .catch(() => {});
+
+    ZoyaNativeBridge.isForegroundServiceRunning()
+      .then((res) => setForegroundRunning(Boolean(res.running)))
+      .catch(() => {});
+
+    ZoyaNativeBridge.getStorageStatus()
+      .then((res) => setStorageStatus(res))
+      .catch(() => {});
+
+    ZoyaNativeBridge.getMacroDroidStatus()
+      .then((res) => setMacroStatus(res))
+      .catch(() => {});
+  };
 
   useEffect(() => {
-    if (isAndroid) {
-      ZoyaNativeBridge.isAccessibilityServiceEnabled().then((res) => {
-        setAccessibilityEnabled(res.enabled);
-      }).catch(() => {});
-
-      ZoyaNativeBridge.checkOverlayPermission().then((res) => {
-        setOverlayGranted(res.granted);
-      }).catch(() => {});
-
-      ZoyaNativeBridge.isForegroundServiceRunning().then((res) => {
-        setForegroundRunning(res.running);
-      }).catch(() => {});
-
-      zoyaAndroid.isMacroDroidAvailable().then((avail) => {
-        setMacroDroidAvailable(avail);
-      }).catch(() => {
-        setMacroDroidAvailable(false);
-      });
-    } else {
-      setMacroDroidAvailable(false);
-    }
-  }, [isAndroid]);
-
-  useEffect(() => {
-    const unsub = settingsService.subscribe((s) => {
-      setSettings(s);
-    });
+    refreshAndroidStatuses();
+    const unsub = settingsService.subscribe((s) => setSettings(s));
     return () => unsub();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAndroid]);
 
   const handleUpdate = (partial: Partial<UserSettings>) => {
     settingsService.updateSettings(partial);
-    setSaveToast(true);
-    setTimeout(() => setSaveToast(false), 1800);
+    showToast('Saved');
+  };
+
+  const handleCopyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`${label} copied`);
+    } catch {
+      showToast(`Copy: ${text}`);
+    }
   };
 
   const handleTestMic = async () => {
@@ -112,10 +149,10 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
         const avg = buffer.reduce((a, b) => a + b, 0) / buffer.length;
         setMicLevel(Math.min(100, Math.round((avg / 128) * 100)));
         count++;
-        if (count > 35) {
+        if (count > 30) {
           clearInterval(interval);
           stream.getTracks().forEach((t) => t.stop());
-          audioCtx.close();
+          audioCtx.close().catch(() => {});
           setIsMicTesting(false);
           setMicLevel(0);
         }
@@ -123,33 +160,85 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
     } catch {
       setIsMicTesting(false);
       setMicLevel(0);
+      showToast('Microphone permission denied');
     }
   };
 
   const handleExportData = () => {
-    const payload = {
-      exportDate: new Date().toISOString(),
-      settings: settingsService.getSettings(),
-      memories: memoryService.getMemories(),
-      conversations: chatHistoryService.getAllConversations(),
-      reminders: reminderService.getAllReminders()
-    };
-
+    const payload = collectLocalBackup();
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `zoya-data-backup-${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `nec-backup-${new Date().toISOString().split('T')[0]}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    showToast('Backup exported');
+  };
+
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = applyLocalBackup(String(reader.result || ''));
+      if (result.success) {
+        memoryService.reloadFromStorage();
+        chatHistoryService.reloadFromStorage();
+        reminderService.reloadFromStorage();
+        settingsService.reloadFromStorage();
+      }
+      showToast(result.message);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
   };
 
   const handleResetDefaults = () => {
     settingsService.resetToDefaults();
-    setSaveToast(true);
-    setTimeout(() => setSaveToast(false), 1800);
+    showToast('Settings reset');
+  };
+
+  const handleRequestStorage = async () => {
+    if (!isAndroid) {
+      showToast('Browser local storage is already active');
+      return;
+    }
+    try {
+      const res = await ZoyaNativeBridge.requestStoragePermission();
+      const updated = await ZoyaNativeBridge.getStorageStatus();
+      setStorageStatus(updated);
+      showToast(
+        res.scoped
+          ? 'Private device storage active (Android 11+)'
+          : res.granted
+          ? 'Storage permission granted'
+          : 'Storage permission required'
+      );
+    } catch {
+      showToast('Could not update storage permission');
+    }
+  };
+
+  const handleOpenMacroDroid = async () => {
+    if (!isAndroid) {
+      showToast('MacroDroid pairing works in the Android APK');
+      return;
+    }
+    const res = await ZoyaNativeBridge.openMacroDroid();
+    showToast(res.message || 'Opened MacroDroid');
+  };
+
+  const handleTestMacroDroid = async () => {
+    if (!isAndroid) {
+      showToast('Install the Android APK to test MacroDroid');
+      return;
+    }
+    const res = await ZoyaNativeBridge.testMacroDroidConnection();
+    showToast(res.message || 'Test ping sent');
+    refreshAndroidStatuses();
   };
 
   const personalityModes: Array<{
@@ -159,64 +248,77 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
   }> = [
     {
       mode: 'Default Zoya',
-      label: 'Default Zoya',
-      description: 'Confident, intelligent, emotionally aware AI companion with subtle wit.'
+      label: 'Default NEC',
+      description: 'Calm, intelligent, and naturally conversational.'
     },
     {
       mode: 'Friendly',
-      label: 'Warm & Friendly',
-      description: 'Supportive, conversational, empathetic, and encouraging.'
+      label: 'Friendly',
+      description: 'Warm, supportive, and easy to talk to.'
     },
     {
       mode: 'Teacher',
-      label: 'Insightful Teacher',
-      description: 'Patient, intuitive, step-by-step guidance with lucid analogies.'
+      label: 'Teacher',
+      description: 'Clear step-by-step explanations and examples.'
     },
     {
       mode: 'Professional',
-      label: 'Executive Professional',
-      description: 'Concise, structured, outcome-focused, and execution-oriented.'
+      label: 'Professional',
+      description: 'Focused, structured, and concise.'
     },
     {
       mode: 'Playful',
-      label: 'Playful & Witty',
-      description: 'Energetic, charming banter, quick humor, and light teasing.'
+      label: 'Playful',
+      description: 'Light, energetic, and witty.'
     }
   ];
 
+  const macroStatusLabel = !isAndroid
+    ? 'Android APK only'
+    : macroStatus.receiverReady
+    ? 'Paired & Ready'
+    : macroStatus.installed
+    ? 'Installed — Add Trigger'
+    : 'Not Installed';
+
+  const macroBadgeClass =
+    macroStatus.receiverReady
+      ? 'bg-emerald-950/50 text-emerald-300 border border-emerald-500/30'
+      : macroStatus.installed
+      ? 'bg-white/[0.1] text-white border border-white/[0.22]'
+      : 'bg-white/[0.05] text-white/55 border border-white/[0.12]';
+
   return (
-    <div className="fixed inset-0 z-40 bg-[#00040b] text-cyan-100 flex flex-col font-mono select-none overflow-hidden">
-      {/* Background glow */}
-      <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_rgba(0,180,216,0.1)_0%,_transparent_70%)]" />
-
+    <div className="fixed inset-0 z-40 bg-black/55 backdrop-blur-md text-white flex flex-col font-sans select-none overflow-hidden">
       {/* Header */}
-      <header className="relative z-10 px-4 py-3 sm:px-6 sm:py-3.5 border-b border-cyan-500/20 bg-[#010814]/80 backdrop-blur-md flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <header
+        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
+        className="relative z-10 px-4 pb-3 sm:px-6 border-b border-white/[0.1] bg-white/[0.03] backdrop-blur-2xl flex items-center justify-between gap-2"
+      >
+        <div className="flex items-center gap-3 min-w-0">
           <button
+            type="button"
             onClick={onBackToVoice}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-cyan-500/30 bg-cyan-950/30 text-cyan-300 hover:text-cyan-100 hover:border-cyan-400 transition-colors cursor-pointer text-[10px] tracking-widest uppercase"
-            title="Return to Voice Interface"
+            className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.14] bg-white/[0.05] text-white/85 hover:text-white hover:bg-white/[0.1] transition-colors cursor-pointer text-[11px] shrink-0"
           >
-            <Radio className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-            <span>Voice Core</span>
+            <Radio className="w-3.5 h-3.5" />
+            <span>Voice</span>
           </button>
-
-          <span className="text-[11px] font-bold tracking-wider text-cyan-200">
-            System Preferences
-          </span>
+          <span className="text-[13px] font-medium text-white/90 truncate">Settings</span>
         </div>
 
-        <div className="flex items-center gap-2">
-          {saveToast && (
-            <span className="text-[9px] text-emerald-400 tracking-wider flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/40 border border-emerald-500/30">
-              <Check className="w-3 h-3" /> Preferences Saved
+        <div className="flex items-center gap-2 shrink-0">
+          {toastMsg && (
+            <span className="text-[11px] text-white/90 flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.12] border border-white/[0.2] max-w-[46vw] truncate">
+              <Check className="w-3 h-3 shrink-0" />
+              <span className="truncate">{toastMsg}</span>
             </span>
           )}
 
           <button
+            type="button"
             onClick={onOpenMenu}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-cyan-500/30 bg-cyan-950/30 text-cyan-300 hover:text-cyan-100 hover:border-cyan-400 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
-            title="Open Menu"
+            className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.14] bg-white/[0.05] text-white/85 hover:text-white hover:bg-white/[0.1] text-[11px] transition-colors cursor-pointer"
           >
             <Menu className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Menu</span>
@@ -225,474 +327,379 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
       </header>
 
       {/* Content */}
-      <main className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-4xl w-full mx-auto space-y-6">
-        {/* Section 1: Personality Matrix */}
-        <section className="p-4 sm:p-5 rounded-2xl border border-cyan-500/25 bg-[#00101f]/70 backdrop-blur-md space-y-4">
-          <div className="flex items-center gap-2 text-cyan-300">
-            <Sparkles className="w-4 h-4 text-cyan-400" />
-            <h3 className="text-xs font-bold tracking-widest uppercase">
-              Personality Mode & Demeanor
-            </h3>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {personalityModes.map((item) => {
-              const isActive = settings.personalityMode === item.mode;
-
-              return (
-                <button
-                  key={item.mode}
-                  onClick={() => handleUpdate({ personalityMode: item.mode })}
-                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
-                    isActive
-                      ? 'border-cyan-400 bg-cyan-950/50 text-cyan-100 shadow-[0_0_15px_rgba(0,229,255,0.18)]'
-                      : 'border-cyan-500/20 bg-[#000a14]/60 text-cyan-300 hover:border-cyan-400/40'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-bold tracking-wider">{item.label}</span>
-                    {isActive && <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0" />}
-                  </div>
-                  <p className="text-[10px] text-cyan-400/70 font-sans leading-relaxed">
-                    {item.description}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Section 2: Voice & Audio Settings */}
-        <section className="p-4 sm:p-5 rounded-2xl border border-cyan-500/25 bg-[#00101f]/70 backdrop-blur-md space-y-4">
-          <div className="flex items-center gap-2 text-cyan-300">
-            <Volume2 className="w-4 h-4 text-cyan-400" />
-            <h3 className="text-xs font-bold tracking-widest uppercase">
-              Vocal Synthesis & Microphone
-            </h3>
-          </div>
-
-          <div className="space-y-4">
-            {/* Preferred Voice Selection */}
-            <div>
-              <label className="block text-[9px] uppercase tracking-widest text-cyan-500 mb-2">
-                Zoya Voice Profile:
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {(['Zephyr', 'Kore', 'Puck'] as const).map((voice) => (
-                  <button
-                    key={voice}
-                    onClick={() => handleUpdate({ voiceName: voice })}
-                    className={`px-4 py-2 rounded-xl text-xs font-mono tracking-wider transition-all cursor-pointer border ${
-                      settings.voiceName === voice
-                        ? 'border-cyan-400 bg-cyan-900/60 text-cyan-100 shadow-[0_0_12px_rgba(0,229,255,0.2)]'
-                        : 'border-cyan-500/20 bg-[#000d1a]/60 text-cyan-400/80 hover:border-cyan-400/40 hover:text-cyan-200'
-                    }`}
-                  >
-                    {voice} {voice === 'Zephyr' && '(Primary Female)'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Auto Speak Text Toggle */}
-            <div className="flex items-center justify-between pt-3 border-t border-cyan-500/15">
-              <div>
-                <span className="text-xs font-sans text-cyan-200 block">
-                  Read aloud responses in Text Chat
-                </span>
-                <span className="text-[10px] text-cyan-500/70 font-sans">
-                  Automatically plays synthesized voice when Zoya replies in text mode
-                </span>
-              </div>
-              <button
-                onClick={() => handleUpdate({ autoSpeakChat: !settings.autoSpeakChat })}
-                className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer border ${
-                  settings.autoSpeakChat
-                    ? 'bg-cyan-500/30 border-cyan-400'
-                    : 'bg-black/50 border-cyan-500/30'
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 w-4 h-4 rounded-full transition-all ${
-                    settings.autoSpeakChat
-                      ? 'right-1 bg-cyan-300 shadow-[0_0_8px_#00e5ff]'
-                      : 'left-1 bg-cyan-700'
-                  }`}
-                />
-              </button>
-            </div>
-
-            {/* Mic Diagnostic Test */}
-            <div className="flex items-center justify-between pt-3 border-t border-cyan-500/15">
-              <div>
-                <span className="text-xs font-sans text-cyan-200 block">Microphone Sensor Test</span>
-                <span className="text-[10px] text-cyan-500/70 font-sans">
-                  Verify audio input sensitivity and noise threshold
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3">
-                {isMicTesting && (
-                  <div className="w-20 h-2 bg-black/60 rounded-full overflow-hidden border border-cyan-500/30">
-                    <div
-                      className="h-full bg-cyan-400 transition-all duration-100"
-                      style={{ width: `${micLevel}%` }}
-                    />
-                  </div>
-                )}
-
-                <button
-                  onClick={handleTestMic}
-                  disabled={isMicTesting}
-                  className="px-3 py-1 rounded-lg border border-cyan-500/30 hover:border-cyan-400 text-cyan-300 hover:text-cyan-100 text-[10px] uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-                >
-                  <Mic className="w-3.5 h-3.5" />
-                  <span>{isMicTesting ? 'Listening...' : 'Test Mic'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Section 3: Response Tone & Glow Appearance */}
-        <section className="p-4 sm:p-5 rounded-2xl border border-cyan-500/25 bg-[#00101f]/70 backdrop-blur-md space-y-4">
-          <div className="flex items-center gap-2 text-cyan-300">
-            <Sliders className="w-4 h-4 text-cyan-400" />
-            <h3 className="text-xs font-bold tracking-widest uppercase">
-              Response Style & Core Glow
-            </h3>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-[9px] uppercase tracking-widest text-cyan-500 mb-2">
-                Response Verbosity:
-              </label>
-              <div className="flex gap-2">
-                {(['concise', 'balanced', 'detailed'] as const).map((style) => (
-                  <button
-                    key={style}
-                    onClick={() => handleUpdate({ responseStyle: style })}
-                    className={`flex-1 py-1.5 rounded-lg text-[10px] uppercase font-mono tracking-wider transition-all cursor-pointer border capitalize ${
-                      settings.responseStyle === style
-                        ? 'border-cyan-400 bg-cyan-900/60 text-cyan-100 shadow-[0_0_10px_rgba(0,229,255,0.2)]'
-                        : 'border-cyan-500/20 bg-[#000d1a]/60 text-cyan-400/80 hover:border-cyan-400/40 hover:text-cyan-200'
-                    }`}
-                  >
-                    {style}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[9px] uppercase tracking-widest text-cyan-500 mb-2">
-                Core Hologram Bloom:
-              </label>
-              <div className="flex gap-2">
-                {(['low', 'normal', 'high'] as const).map((level) => (
-                  <button
-                    key={level}
-                    onClick={() => handleUpdate({ glowIntensity: level })}
-                    className={`flex-1 py-1.5 rounded-lg text-[10px] uppercase font-mono tracking-wider transition-all cursor-pointer border capitalize ${
-                      settings.glowIntensity === level
-                        ? 'border-cyan-400 bg-cyan-900/60 text-cyan-100 shadow-[0_0_10px_rgba(0,229,255,0.2)]'
-                        : 'border-cyan-500/20 bg-[#000d1a]/60 text-cyan-400/80 hover:border-cyan-400/40 hover:text-cyan-200'
-                    }`}
-                  >
-                    {level}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Section 4: Account & Cloud Persistence */}
-        <section className="p-4 sm:p-5 rounded-2xl border border-cyan-500/25 bg-[#00101f]/70 backdrop-blur-md space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-cyan-300">
-              <ShieldCheck className="w-4 h-4 text-cyan-400" />
-              <h3 className="text-xs font-bold tracking-widest uppercase">
-                Account & Cloud Persistence
+      <main
+        style={{ paddingBottom: 'max(2rem, env(safe-area-inset-bottom))' }}
+        className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 max-w-4xl w-full mx-auto space-y-5"
+      >
+        {/* 1. Local Device Storage & Privacy (No login/signup) */}
+        <section className="p-4 sm:p-5 rounded-3xl liquid-glass space-y-4">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-white">
+              <HardDrive className="w-4 h-4 text-white/80" />
+              <h3 className="text-[13px] font-medium tracking-wide">
+                Local Device Storage
               </h3>
             </div>
-            <div className="flex items-center gap-1.5 text-[9px] text-emerald-400 font-mono">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span>Cloud Firestore Active</span>
-            </div>
-          </div>
-
-          <div className="p-3.5 rounded-xl border border-cyan-500/20 bg-[#000a14]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              {user?.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName || 'User'}
-                  referrerPolicy="no-referrer"
-                  className="w-10 h-10 rounded-full border border-cyan-400/50 object-cover shrink-0"
-                />
-              ) : (
-                <div className="w-10 h-10 rounded-full bg-cyan-950 border border-cyan-500/40 flex items-center justify-center text-cyan-300 shrink-0">
-                  <UserIcon className="w-5 h-5" />
-                </div>
-              )}
-
-              <div>
-                <div className="text-xs font-bold text-cyan-100">
-                  {user && !user.isAnonymous
-                    ? user.displayName || user.email || 'Authenticated User'
-                    : 'Guest Mode Session'}
-                </div>
-                {user?.email && (
-                  <div className="text-[10px] text-cyan-400/70 font-sans">{user.email}</div>
-                )}
-                <div className="text-[9px] text-cyan-500/70 font-mono mt-0.5">
-                  UID: <span className="text-cyan-300">{uid || 'Connecting...'}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 self-end sm:self-auto font-mono">
-              {user && !user.isAnonymous ? (
-                <button
-                  onClick={() => signOut()}
-                  className="px-3 py-1.5 rounded-xl border border-red-500/30 hover:border-red-400 text-red-400 hover:text-red-200 text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Sign Out</span>
-                </button>
-              ) : (
-                <button
-                  onClick={() => signInWithGoogle()}
-                  className="px-3.5 py-1.5 rounded-xl bg-cyan-950/80 border border-cyan-400/50 hover:bg-cyan-900 text-cyan-200 text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-[0_0_10px_rgba(0,229,255,0.15)] transition-colors"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>Sign In with Google</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* Section 5: Android Native Bridge & System Integrations */}
-        <section className="p-4 sm:p-5 rounded-2xl border border-cyan-500/25 bg-[#00101f]/70 backdrop-blur-md space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-cyan-300">
-              <Smartphone className="w-4 h-4 text-cyan-400" />
-              <h3 className="text-xs font-bold tracking-widest uppercase">
-                Android Native System & Permissions
-              </h3>
-            </div>
-            <span className="text-[10px] px-2 py-0.5 rounded border border-cyan-500/30 bg-cyan-950/30 text-cyan-300">
-              {isAndroid ? 'Android Runtime' : 'Web Browser Preview'}
+            <span className="text-[10px] px-2.5 py-0.5 rounded-full border border-white/[0.16] bg-white/[0.06] text-white/80">
+              No login required
             </span>
           </div>
 
-          <p className="text-[11px] text-cyan-300/70 font-sans leading-relaxed">
-            Configure system accessibility, persistent floating HUD notch, background audio services, and Render backend endpoints.
+          <p className="text-[12px] text-white/60 leading-relaxed">
+            Your memories, chats, and reminders are saved privately on this device only. Nobody else shares your data or ID.
           </p>
 
-          <div className="space-y-3 pt-1">
-            {/* Accessibility Service Item */}
-            <div className="p-3.5 rounded-xl border border-cyan-500/20 bg-[#000a14]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-bold text-cyan-200 flex items-center gap-2">
-                  <Activity className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Zoya Accessibility Service</span>
-                  <span className={`text-[9px] px-1.5 py-0.5 rounded ${accessibilityEnabled ? 'bg-emerald-950/50 text-emerald-400 border border-emerald-500/30' : 'bg-amber-950/40 text-amber-300 border border-amber-500/30'}`}>
-                    {accessibilityEnabled ? 'ENABLED' : 'MANUAL APPROVAL REQUIRED'}
-                  </span>
+          <div className="p-3.5 rounded-2xl border border-white/[0.1] bg-white/[0.03] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[12px] font-medium text-white/90 flex items-center gap-2 flex-wrap">
+                <span>Device Storage</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950/50 text-emerald-300 border border-emerald-500/30">
+                  {!isAndroid
+                    ? 'Browser Local Ready'
+                    : storageStatus.scoped
+                    ? 'Private App Storage Ready'
+                    : storageStatus.granted
+                    ? 'Granted'
+                    : 'Permission Needed'}
+                </span>
+              </div>
+              <div className="text-[11px] text-white/45 mt-1 truncate">
+                Local ID: {deviceId}
+              </div>
+            </div>
+
+            {isAndroid && !storageStatus.scoped && !storageStatus.granted && (
+              <button
+                type="button"
+                onClick={handleRequestStorage}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-white/[0.22] bg-white/[0.08] hover:bg-white/[0.14] text-white text-[11px] cursor-pointer transition-colors shrink-0"
+              >
+                Allow Storage
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={handleExportData}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-white/[0.14] hover:border-white/[0.28] bg-white/[0.05] text-white/85 hover:text-white text-[12px] flex items-center gap-2 cursor-pointer transition-all"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export Backup</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-white/[0.14] hover:border-white/[0.28] bg-white/[0.05] text-white/85 hover:text-white text-[12px] flex items-center gap-2 cursor-pointer transition-all"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Import Backup</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportFile}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-white/[0.14] hover:border-white/[0.28] bg-white/[0.05] text-white/75 hover:text-white text-[12px] flex items-center gap-2 cursor-pointer transition-all"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Settings</span>
+            </button>
+          </div>
+        </section>
+
+        {/* 2. MacroDroid Direct Pairing */}
+        <section className="p-4 sm:p-5 rounded-3xl liquid-glass space-y-4">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-white">
+              <Cpu className="w-4 h-4 text-white/80" />
+              <h3 className="text-[13px] font-medium tracking-wide">
+                MacroDroid Pairing
+              </h3>
+            </div>
+            <span className={`text-[10px] px-2.5 py-0.5 rounded-full ${macroBadgeClass}`}>
+              {macroStatusLabel}
+            </span>
+          </div>
+
+          <p className="text-[12px] text-white/60 leading-relaxed">
+            Pair NEC directly with MacroDroid so voice commands can safely open apps, change volume, toggle flashlight, or open settings.
+          </p>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleOpenMacroDroid}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-white/[0.2] bg-white/[0.1] hover:bg-white/[0.16] text-white text-[12px] flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>{macroStatus.installed ? 'Open MacroDroid' : 'Get MacroDroid'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleTestMacroDroid}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-white/[0.14] bg-white/[0.05] hover:bg-white/[0.12] text-white/85 hover:text-white text-[12px] flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Test Connection</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                refreshAndroidStatuses();
+                showToast(isAndroid ? 'Status refreshed' : 'APK required for pairing');
+              }}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-white/[0.14] bg-white/[0.04] hover:bg-white/[0.1] text-white/75 hover:text-white text-[12px] cursor-pointer transition-colors"
+            >
+              Re-check
+            </button>
+          </div>
+
+          {/* Copyable Intent Action + 3-step Setup Guide */}
+          <div className="rounded-2xl border border-white/[0.1] bg-white/[0.03] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowMacroGuide((v) => !v)}
+              className="w-full px-3.5 py-3 flex items-center justify-between text-[12px] text-white/80 hover:text-white cursor-pointer"
+            >
+              <span>How to pair in 3 steps</span>
+              {showMacroGuide ? (
+                <ChevronUp className="w-4 h-4 text-white/55" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-white/55" />
+              )}
+            </button>
+
+            {showMacroGuide && (
+              <div className="px-3.5 pb-4 pt-1 border-t border-white/[0.08] space-y-2.5 text-[11px] text-white/65 leading-relaxed">
+                <div>1. Open MacroDroid and create a new Macro.</div>
+                <div>
+                  2. Add Trigger &rarr; Connectivity &rarr; <strong>Intent Received</strong>, then paste this Action:
                 </div>
-                <div className="text-[10px] text-cyan-400/60 font-sans mt-1">
-                  Enables legitimate assistant actions (reading permitted screen content on request, navigation, tapping actions).
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/40 border border-white/[0.12]">
+                  <code className="text-[11px] text-white/90 break-all">
+                    {MACRODROID_ACTION}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyText(MACRODROID_ACTION, 'Action')}
+                    className="p-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] text-white cursor-pointer shrink-0"
+                    aria-label="Copy intent action"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div>
+                  3. Use extras <code className="text-white/85">action</code>, <code className="text-white/85">target</code>, <code className="text-white/85">value</code>, <code className="text-white/85">text</code> in your MacroDroid actions, then tap <strong>Test Connection</strong>.
                 </div>
               </div>
+            )}
+          </div>
+        </section>
 
+        {/* 3. Android Permissions & Services */}
+        <section className="p-4 sm:p-5 rounded-3xl liquid-glass space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-white">
+              <Smartphone className="w-4 h-4 text-white/80" />
+              <h3 className="text-[13px] font-medium tracking-wide">
+                Android Permissions
+              </h3>
+            </div>
+            <span className="text-[10px] px-2.5 py-0.5 rounded-full border border-white/[0.14] bg-white/[0.05] text-white/70">
+              {isAndroid ? 'Android App' : 'Web Browser'}
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {/* Accessibility */}
+            <div className="p-3.5 rounded-2xl border border-white/[0.1] bg-white/[0.03] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-[12px] font-medium text-white/90 flex items-center gap-2 flex-wrap">
+                  <Activity className="w-3.5 h-3.5 text-white/75" />
+                  <span>Accessibility Service</span>
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full ${
+                      accessibilityEnabled
+                        ? 'bg-emerald-950/50 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-white/[0.06] text-white/60 border border-white/[0.12]'
+                    }`}
+                  >
+                    {accessibilityEnabled ? 'Enabled' : 'Off'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-white/45 mt-1">
+                  Enables optional screen-assisted voice actions after your explicit approval.
+                </div>
+              </div>
               <button
+                type="button"
                 onClick={() => {
                   if (isAndroid) {
                     ZoyaNativeBridge.openAccessibilitySettings();
                   } else {
-                    alert('Accessibility Service settings are only available on an Android device.');
+                    showToast('Available inside the Android APK');
                   }
                 }}
-                className="px-3 py-1.5 rounded-xl border border-cyan-500/40 bg-cyan-950/40 hover:bg-cyan-900 text-cyan-300 hover:text-cyan-100 text-xs uppercase tracking-wider flex items-center gap-1.5 self-start sm:self-auto cursor-pointer transition-colors shrink-0"
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-white/[0.16] bg-white/[0.05] hover:bg-white/[0.12] text-white/85 hover:text-white text-[11px] flex items-center gap-1.5 self-start sm:self-auto cursor-pointer transition-colors shrink-0"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>Open Accessibility Settings</span>
+                <span>Open Settings</span>
               </button>
             </div>
 
-            {/* Floating HUD Notch Item */}
-            <div className="p-3.5 rounded-xl border border-cyan-500/20 bg-[#000a14]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* Overlay Notch */}
+            <div className="p-3.5 rounded-2xl border border-white/[0.1] bg-white/[0.03] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <div className="text-xs font-bold text-cyan-200 flex items-center gap-2">
-                  <Layers className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Floating Dynamic HUD Notch</span>
-                  <span className={`text-[9px] px-1.5 py-0.5 rounded ${overlayGranted ? 'bg-emerald-950/50 text-emerald-400 border border-emerald-500/30' : 'bg-cyan-950/40 text-cyan-300 border border-cyan-500/30'}`}>
-                    {overlayGranted ? 'OVERLAY GRANTED' : 'PERMISSION REQUIRED'}
+                <div className="text-[12px] font-medium text-white/90 flex items-center gap-2 flex-wrap">
+                  <Layers className="w-3.5 h-3.5 text-white/75" />
+                  <span>Floating HUD</span>
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full ${
+                      overlayGranted
+                        ? 'bg-emerald-950/50 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-white/[0.06] text-white/60 border border-white/[0.12]'
+                    }`}
+                  >
+                    {overlayGranted ? 'Granted' : 'Off'}
                   </span>
                 </div>
-                <div className="text-[10px] text-cyan-400/60 font-sans mt-1">
-                  Displays futuristic top notch pill showing live assistant state, transcript, and audio activity above other apps.
+                <div className="text-[11px] text-white/45 mt-1">
+                  Shows a compact status pill above other apps when voice is active.
                 </div>
               </div>
-
-              <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
-                {!overlayGranted ? (
-                  <button
-                    onClick={() => {
-                      if (isAndroid) {
-                        ZoyaNativeBridge.requestOverlayPermission().then((res) => {
-                          setOverlayGranted(res.granted);
-                        });
-                      } else {
-                        alert('Floating HUD overlay is only available on an Android device.');
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-xl border border-amber-500/40 bg-amber-950/30 text-amber-300 hover:text-amber-100 text-xs uppercase tracking-wider cursor-pointer transition-colors"
-                  >
-                    Grant Overlay
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => {
-                      if (isAndroid) {
-                        if (hudActive) {
-                          ZoyaNativeBridge.hideHUD();
-                          setHudActive(false);
-                        } else {
-                          ZoyaNativeBridge.showHUD({ text: 'ZOYA AI ACTIVE' });
-                          setHudActive(true);
-                        }
-                      } else {
-                        alert('Floating HUD toggle is only active on an Android device.');
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-xl border border-cyan-500/40 bg-cyan-950/50 text-cyan-200 hover:text-white text-xs uppercase tracking-wider cursor-pointer transition-colors"
-                  >
-                    {hudActive ? 'Hide Notch' : 'Show Notch'}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Android Foreground Service Item */}
-            <div className="p-3.5 rounded-xl border border-cyan-500/20 bg-[#000a14]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-bold text-cyan-200 flex items-center gap-2">
-                  <Activity className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Foreground Assistant Service</span>
-                  <span className={`text-[9px] px-1.5 py-0.5 rounded ${foregroundRunning ? 'bg-emerald-950/50 text-emerald-400 border border-emerald-500/30' : 'bg-cyan-950/40 text-cyan-400 border border-cyan-500/30'}`}>
-                    {foregroundRunning ? 'ACTIVE' : 'STANDBY'}
-                  </span>
-                </div>
-                <div className="text-[10px] text-cyan-400/60 font-sans mt-1">
-                  Maintains continuous audio and live WebSocket assistant connection with Android persistent notification.
-                </div>
-              </div>
-
-              <button
-                onClick={() => {
-                  if (isAndroid) {
-                    if (foregroundRunning) {
-                      ZoyaNativeBridge.stopForegroundService().then(() => setForegroundRunning(false));
+              {!overlayGranted ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isAndroid) {
+                      ZoyaNativeBridge.requestOverlayPermission().then((res) => {
+                        setOverlayGranted(Boolean(res.granted));
+                      });
                     } else {
-                      ZoyaNativeBridge.startForegroundService().then(() => setForegroundRunning(true));
+                      showToast('Available inside the Android APK');
                     }
-                  } else {
-                    alert('Foreground service runs natively on Android devices.');
-                  }
-                }}
-                className="px-3 py-1.5 rounded-xl border border-cyan-500/40 bg-cyan-950/40 text-cyan-300 hover:text-cyan-100 text-xs uppercase tracking-wider self-start sm:self-auto cursor-pointer transition-colors shrink-0"
-              >
-                {foregroundRunning ? 'Stop Service' : 'Start Service'}
-              </button>
+                  }}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-white/[0.16] bg-white/[0.06] hover:bg-white/[0.12] text-white text-[11px] self-start sm:self-auto cursor-pointer transition-colors shrink-0"
+                >
+                  Allow Overlay
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (hudActive) {
+                      ZoyaNativeBridge.hideHUD();
+                      setHudActive(false);
+                    } else {
+                      ZoyaNativeBridge.showHUD({ text: 'NEC Active' });
+                      setHudActive(true);
+                    }
+                  }}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-white/[0.16] bg-white/[0.06] hover:bg-white/[0.12] text-white text-[11px] self-start sm:self-auto cursor-pointer transition-colors shrink-0"
+                >
+                  {hudActive ? 'Hide HUD' : 'Show HUD'}
+                </button>
+              )}
             </div>
 
-            {/* MacroDroid Automation Bridge Status */}
-            <div className="p-3.5 rounded-xl border border-cyan-500/20 bg-[#000a14]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* Foreground Service */}
+            <div className="p-3.5 rounded-2xl border border-white/[0.1] bg-white/[0.03] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <div className="text-xs font-bold text-cyan-200 flex items-center gap-2">
-                  <Cpu className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>MacroDroid Bridge</span>
-                  <span className={`text-[9px] px-1.5 py-0.5 rounded ${macroDroidAvailable ? 'bg-emerald-950/50 text-emerald-400 border border-emerald-500/30' : 'bg-amber-950/40 text-amber-300 border border-amber-500/30'}`}>
-                    {macroDroidAvailable ? 'Connected' : 'Unavailable'}
+                <div className="text-[12px] font-medium text-white/90 flex items-center gap-2 flex-wrap">
+                  <Activity className="w-3.5 h-3.5 text-white/75" />
+                  <span>Background Voice Service</span>
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full ${
+                      foregroundRunning
+                        ? 'bg-emerald-950/50 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-white/[0.06] text-white/60 border border-white/[0.12]'
+                    }`}
+                  >
+                    {foregroundRunning ? 'Running' : 'Standby'}
                   </span>
                 </div>
-                <div className="text-[10px] text-cyan-400/60 font-sans mt-1">
-                  Intent broadcast channel (<code>com.zoya.app.ACTION_MACRODROID_COMMAND</code>) for safe system automation (apps, volume, settings, media).
+                <div className="text-[11px] text-white/45 mt-1">
+                  Keeps live voice connected smoothly when you switch apps.
                 </div>
               </div>
-
               <button
+                type="button"
                 onClick={() => {
-                  if (isAndroid) {
-                    zoyaAndroid.isMacroDroidAvailable().then((avail) => {
-                      setMacroDroidAvailable(avail);
-                      setSaveToast(true);
-                      setTimeout(() => setSaveToast(false), 1800);
-                    });
+                  if (!isAndroid) {
+                    showToast('Available inside the Android APK');
+                    return;
+                  }
+                  if (foregroundRunning) {
+                    ZoyaNativeBridge.stopForegroundService().then(() => setForegroundRunning(false));
                   } else {
-                    alert('MacroDroid automation runs natively on Android devices.');
+                    ZoyaNativeBridge.startForegroundService().then(() => setForegroundRunning(true));
                   }
                 }}
-                className="px-3 py-1.5 rounded-xl border border-cyan-500/40 bg-cyan-950/40 text-cyan-300 hover:text-cyan-100 text-xs uppercase tracking-wider self-start sm:self-auto cursor-pointer transition-colors shrink-0"
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-white/[0.16] bg-white/[0.05] hover:bg-white/[0.12] text-white/85 hover:text-white text-[11px] self-start sm:self-auto cursor-pointer transition-colors shrink-0"
               >
-                Check Bridge
+                {foregroundRunning ? 'Stop' : 'Start'}
               </button>
             </div>
 
-            {/* Render Backend Endpoint Override */}
-            <div className="p-3.5 rounded-xl border border-cyan-500/20 bg-[#000a14]/60 space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-bold text-cyan-200 flex items-center gap-2">
-                  <Globe className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Render Backend Endpoint URL</span>
+            {/* Open-Source Self-Hosted Backend URL */}
+            <div className="p-3.5 rounded-2xl border border-white/[0.1] bg-white/[0.03] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[12px] font-medium text-white/90 flex items-center gap-2">
+                  <Globe className="w-3.5 h-3.5 text-white/75" />
+                  <span>Server URL</span>
                 </div>
                 <button
-                  onClick={() => setIsApiUrlEditing(!isApiUrlEditing)}
-                  className="text-[10px] text-cyan-400 hover:text-cyan-200 underline cursor-pointer"
+                  type="button"
+                  onClick={() => setIsApiUrlEditing((v) => !v)}
+                  className="text-[11px] text-white/75 hover:text-white underline cursor-pointer"
                 >
-                  {isApiUrlEditing ? 'Done' : 'Configure URL'}
+                  {isApiUrlEditing ? 'Done' : 'Change'}
                 </button>
               </div>
-
-              <div className="text-[10px] text-cyan-400/60 font-sans">
-                Active: <span className="font-mono text-cyan-300">{customApiUrl || '(Same-Origin Web Server)'}</span>
+              <div className="text-[11px] text-white/45 truncate">
+                {customApiUrl || 'Same-origin server'}
               </div>
-
               {isApiUrlEditing && (
-                <div className="flex flex-col sm:flex-row items-center gap-2 pt-1">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
                   <input
                     type="url"
                     value={customApiUrl}
                     onChange={(e) => setCustomApiUrl(e.target.value)}
-                    placeholder="https://zoya-ai.onrender.com"
-                    className="w-full bg-[#00040B] border border-cyan-500/40 rounded-lg px-3 py-1.5 text-xs text-cyan-200 focus:outline-none focus:border-cyan-400"
+                    placeholder="https://your-nec-server.onrender.com"
+                    className="w-full bg-black/40 border border-white/[0.16] rounded-xl px-3 py-2 text-[12px] text-white focus:outline-none focus:border-white/45"
                   />
-                  <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
+                      type="button"
                       onClick={() => {
                         setApiBaseUrl(customApiUrl);
                         setIsApiUrlEditing(false);
-                        setSaveToast(true);
-                        setTimeout(() => setSaveToast(false), 1800);
+                        showToast('Server URL saved');
                       }}
-                      className="px-3 py-1.5 bg-cyan-950 border border-cyan-400 text-cyan-200 text-xs rounded-lg uppercase tracking-wider cursor-pointer hover:bg-cyan-900"
+                      className="min-h-[36px] px-3 bg-white/[0.12] border border-white/[0.22] text-white text-[11px] rounded-xl cursor-pointer hover:bg-white/[0.18]"
                     >
                       Save
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         setCustomApiUrl('');
                         setApiBaseUrl(null);
                         setIsApiUrlEditing(false);
-                        setSaveToast(true);
-                        setTimeout(() => setSaveToast(false), 1800);
+                        showToast('Server URL reset');
                       }}
-                      className="px-3 py-1.5 border border-red-500/40 text-red-400 text-xs rounded-lg uppercase tracking-wider cursor-pointer hover:bg-red-950/30"
+                      className="min-h-[36px] px-3 border border-white/[0.14] text-white/70 hover:text-white text-[11px] rounded-xl cursor-pointer hover:bg-white/[0.08]"
                     >
                       Reset
                     </button>
@@ -703,31 +710,161 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
           </div>
         </section>
 
-        {/* Section 6: Data & Reset */}
-        <section className="p-4 sm:p-5 rounded-2xl border border-cyan-500/25 bg-[#00101f]/70 backdrop-blur-md space-y-3">
-          <div className="flex items-center gap-2 text-cyan-300">
-            <Database className="w-4 h-4 text-cyan-400" />
-            <h3 className="text-xs font-bold tracking-widest uppercase">
-              Assistant Data & Continuity
-            </h3>
+        {/* 4. Personality */}
+        <section className="p-4 sm:p-5 rounded-3xl liquid-glass space-y-3">
+          <div className="flex items-center gap-2 text-white">
+            <Sparkles className="w-4 h-4 text-white/80" />
+            <h3 className="text-[13px] font-medium tracking-wide">Personality</h3>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            <button
-              onClick={handleExportData}
-              className="px-3.5 py-2 rounded-xl border border-cyan-500/30 hover:border-cyan-400 bg-cyan-950/30 text-cyan-300 hover:text-cyan-100 text-xs tracking-wider uppercase flex items-center gap-2 cursor-pointer transition-all"
-            >
-              <Download className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Export All Data (JSON)</span>
-            </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {personalityModes.map((item) => {
+              const isActive = settings.personalityMode === item.mode;
+              return (
+                <button
+                  key={item.mode}
+                  type="button"
+                  onClick={() => handleUpdate({ personalityMode: item.mode })}
+                  className={`p-3 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
+                    isActive
+                      ? 'border-white/[0.28] bg-white/[0.11] text-white'
+                      : 'border-white/[0.09] bg-white/[0.03] text-white/75 hover:border-white/[0.18] hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[12px] font-medium">{item.label}</span>
+                    {isActive && <CheckCircle2 className="w-4 h-4 text-white shrink-0" />}
+                  </div>
+                  <p className="text-[11px] text-white/50 leading-relaxed">
+                    {item.description}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
+        {/* 5. Voice & Style */}
+        <section className="p-4 sm:p-5 rounded-3xl liquid-glass space-y-4">
+          <div className="flex items-center gap-2 text-white">
+            <Volume2 className="w-4 h-4 text-white/80" />
+            <h3 className="text-[13px] font-medium tracking-wide">Voice &amp; Audio</h3>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {(['Zephyr', 'Kore', 'Puck'] as const).map((voice) => (
+              <button
+                key={voice}
+                type="button"
+                onClick={() => handleUpdate({ voiceName: voice })}
+                className={`min-h-[38px] px-4 py-1.5 rounded-xl text-[12px] transition-all cursor-pointer border ${
+                  settings.voiceName === voice
+                    ? 'border-white/[0.28] bg-white/[0.12] text-white'
+                    : 'border-white/[0.1] bg-white/[0.03] text-white/65 hover:border-white/[0.2] hover:text-white'
+                }`}
+              >
+                {voice}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between pt-3 border-t border-white/[0.08] gap-3">
+            <div>
+              <span className="text-[12px] text-white/90 block">Read chat replies aloud</span>
+              <span className="text-[11px] text-white/45">
+                Auto-play voice in text chat mode
+              </span>
+            </div>
             <button
-              onClick={handleResetDefaults}
-              className="px-3.5 py-2 rounded-xl border border-cyan-500/30 hover:border-cyan-400 bg-cyan-950/30 text-cyan-300 hover:text-cyan-100 text-xs tracking-wider uppercase flex items-center gap-2 cursor-pointer transition-all"
+              type="button"
+              onClick={() => handleUpdate({ autoSpeakChat: !settings.autoSpeakChat })}
+              className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer border shrink-0 ${
+                settings.autoSpeakChat
+                  ? 'bg-white/[0.22] border-white/45'
+                  : 'bg-black/40 border-white/[0.15]'
+              }`}
+              aria-label="Toggle auto speak chat"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Settings</span>
+              <span
+                className={`absolute top-0.5 w-4 h-4 rounded-full transition-all ${
+                  settings.autoSpeakChat ? 'right-1 bg-white' : 'left-1 bg-white/55'
+                }`}
+              />
             </button>
+          </div>
+
+          <div className="flex items-center justify-between pt-3 border-t border-white/[0.08] gap-3">
+            <div>
+              <span className="text-[12px] text-white/90 block">Microphone test</span>
+              <span className="text-[11px] text-white/45">
+                Check input level on this device
+              </span>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              {isMicTesting && (
+                <div className="w-16 h-1.5 bg-white/[0.1] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-white transition-all duration-100"
+                    style={{ width: `${micLevel}%` }}
+                  />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleTestMic}
+                disabled={isMicTesting}
+                className="min-h-[36px] px-3 py-1 rounded-xl border border-white/[0.15] hover:border-white/[0.3] text-white/85 hover:text-white text-[11px] flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>{isMicTesting ? 'Listening' : 'Test'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-white/[0.08]">
+            <div>
+              <label className="flex items-center gap-1.5 text-[11px] text-white/55 mb-2">
+                <Sliders className="w-3 h-3" /> Response style
+              </label>
+              <div className="flex gap-2">
+                {(['concise', 'balanced', 'detailed'] as const).map((style) => (
+                  <button
+                    key={style}
+                    type="button"
+                    onClick={() => handleUpdate({ responseStyle: style })}
+                    className={`flex-1 min-h-[36px] py-1.5 rounded-xl text-[11px] transition-all cursor-pointer border capitalize ${
+                      settings.responseStyle === style
+                        ? 'border-white/[0.28] bg-white/[0.12] text-white'
+                        : 'border-white/[0.1] bg-white/[0.03] text-white/60 hover:text-white'
+                    }`}
+                  >
+                    {style}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="flex items-center gap-1.5 text-[11px] text-white/55 mb-2">
+                <Database className="w-3 h-3" /> Planet glow
+              </label>
+              <div className="flex gap-2">
+                {(['low', 'normal', 'high'] as const).map((level) => (
+                  <button
+                    key={level}
+                    type="button"
+                    onClick={() => handleUpdate({ glowIntensity: level })}
+                    className={`flex-1 min-h-[36px] py-1.5 rounded-xl text-[11px] transition-all cursor-pointer border capitalize ${
+                      settings.glowIntensity === level
+                        ? 'border-white/[0.28] bg-white/[0.12] text-white'
+                        : 'border-white/[0.1] bg-white/[0.03] text-white/60 hover:text-white'
+                    }`}
+                  >
+                    {level}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
       </main>

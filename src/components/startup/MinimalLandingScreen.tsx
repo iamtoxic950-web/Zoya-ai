@@ -59,16 +59,16 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
     const canvas = canvasRef.current;
     const ctx = canvas ? canvas.getContext('2d', { alpha: true }) : null;
 
-    // Pre-render a tiny offscreen glowing cyan particle sprite once so we never compute box-shadow/blur per frame
+    // Pre-render a tiny crisp white particle sprite once (no per-frame shadowBlur)
     const spriteCanvas = document.createElement('canvas');
     spriteCanvas.width = 16;
     spriteCanvas.height = 16;
     const sCtx = spriteCanvas.getContext('2d');
     if (sCtx) {
-      const grad = sCtx.createRadialGradient(8, 8, 0.5, 8, 8, 8);
-      grad.addColorStop(0, 'rgba(165, 243, 252, 1)');
-      grad.addColorStop(0.35, 'rgba(0, 229, 255, 0.75)');
-      grad.addColorStop(1, 'rgba(0, 229, 255, 0)');
+      const grad = sCtx.createRadialGradient(8, 8, 0.4, 8, 8, 8);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(0.35, 'rgba(235, 238, 244, 0.65)');
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
       sCtx.fillStyle = grad;
       sCtx.fillRect(0, 0, 16, 16);
     }
@@ -175,7 +175,7 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
           const px = x[i] * width;
           let py = y[i] * height;
           let alpha = baseOpacity[i];
-          let drawRadius = size[i] * 3.5;
+          let drawRadius = size[i] * 2.1;
 
           if (expanding) {
             py -= easeOut * 150;
@@ -252,7 +252,7 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
 
   return (
     <motion.div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#000103] overflow-hidden select-none"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#000000] overflow-hidden select-none"
       style={{ willChange: 'transform, opacity' }}
       exit={{
         opacity: 0,
@@ -260,16 +260,16 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
       }}
       transition={{ duration: 0.75, ease: [0.22, 1, 0.36, 1] }}
     >
-      {/* Deep atmosphere gradient vignette */}
+      {/* Pure deep-space radial vignette */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
           background:
-            'radial-gradient(ellipse at center, rgba(0, 25, 45, 0.35) 0%, rgba(0, 4, 10, 0.8) 55%, #000103 100%)',
+            'radial-gradient(ellipse at center, rgba(255, 255, 255, 0.045) 0%, rgba(12, 12, 14, 0.5) 55%, #000000 100%)',
         }}
       />
 
-      {/* Single-loop Canvas for Subtle Floating Micro Particles */}
+      {/* Single-loop Canvas for Crisp Micro Particles */}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 w-full h-full pointer-events-none"
@@ -282,33 +282,33 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
         style={{ touchAction: 'manipulation' }}
       >
         <div className="relative w-64 h-64 sm:w-80 sm:h-80 flex items-center justify-center">
-          {/* Subtle Ambient Cyan/Blue Glow Halo (GPU transform/opacity only, no live filter repaint) */}
+          {/* Subtle Ambient White Halo */}
           <div
             ref={haloRef}
             className="absolute -inset-8 rounded-full pointer-events-none"
             style={{
               background:
-                'radial-gradient(circle, rgba(0,229,255,0.24) 0%, rgba(56,189,248,0.12) 40%, rgba(30,58,138,0.05) 62%, transparent 75%)',
+                'radial-gradient(circle, rgba(255,255,255,0.2) 0%, rgba(226,232,240,0.08) 40%, rgba(255,255,255,0.02) 62%, transparent 75%)',
               willChange: 'transform, opacity',
               transform: 'translate3d(0,0,0)',
             }}
           />
 
-          {/* Outward Ring Expansion Ripples on Click (Pure GPU scale & opacity, zero width/height reflows) */}
+          {/* Outward Ring Expansion Ripples on Click */}
           <AnimatePresence>
             {isExpanding && (
               <>
                 <motion.div
-                  className="absolute w-20 h-20 rounded-full border border-cyan-400/80 pointer-events-none"
+                  className="absolute w-20 h-20 rounded-full border border-white/75 pointer-events-none"
                   style={{ willChange: 'transform, opacity' }}
-                  initial={{ scale: 1, opacity: 0.95 }}
+                  initial={{ scale: 1, opacity: 0.9 }}
                   animate={{ scale: 9.2, opacity: 0 }}
                   transition={{ duration: 1.15, ease: 'easeOut' }}
                 />
                 <motion.div
-                  className="absolute w-20 h-20 rounded-full border border-blue-400/60 pointer-events-none"
+                  className="absolute w-20 h-20 rounded-full border border-white/45 pointer-events-none"
                   style={{ willChange: 'transform, opacity' }}
-                  initial={{ scale: 1, opacity: 0.85 }}
+                  initial={{ scale: 1, opacity: 0.8 }}
                   animate={{ scale: 11.5, opacity: 0 }}
                   transition={{ duration: 1.35, delay: 0.08, ease: 'easeOut' }}
                 />
@@ -316,10 +316,10 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
                   className="absolute w-20 h-20 rounded-full pointer-events-none"
                   style={{
                     background:
-                      'radial-gradient(circle, rgba(0,229,255,0.28) 0%, rgba(0,229,255,0.08) 55%, transparent 75%)',
+                      'radial-gradient(circle, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.05) 55%, transparent 75%)',
                     willChange: 'transform, opacity',
                   }}
-                  initial={{ scale: 0.8, opacity: 0.85 }}
+                  initial={{ scale: 0.8, opacity: 0.8 }}
                   animate={{ scale: 8.0, opacity: 0 }}
                   transition={{ duration: 1.2, ease: 'easeOut' }}
                 />
@@ -330,21 +330,21 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
           {/* Concentric Thin Complicated Rings (Driven by single rAF loop) */}
           <svg viewBox="0 0 400 400" className="w-full h-full relative z-10">
             <defs>
-              <radialGradient id="coreCyanGradient" cx="50%" cy="50%" r="50%">
+              <radialGradient id="coreCyanGradient" cx="38%" cy="34%" r="62%">
                 <stop offset="0%" stopColor="#ffffff" stopOpacity="0.98" />
-                <stop offset="45%" stopColor="#7dd3fc" stopOpacity="0.9" />
-                <stop offset="80%" stopColor="#00e5ff" stopOpacity="0.75" />
-                <stop offset="100%" stopColor="#00e5ff" stopOpacity="0" />
+                <stop offset="48%" stopColor="#d4d4d8" stopOpacity="0.88" />
+                <stop offset="82%" stopColor="#52525b" stopOpacity="0.45" />
+                <stop offset="100%" stopColor="#000000" stopOpacity="0" />
               </radialGradient>
 
               <radialGradient id="coreOuterBloom" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="#00e5ff" stopOpacity="0.45" />
-                <stop offset="60%" stopColor="#00e5ff" stopOpacity="0.12" />
-                <stop offset="100%" stopColor="#00e5ff" stopOpacity="0" />
+                <stop offset="0%" stopColor="#ffffff" stopOpacity="0.34" />
+                <stop offset="55%" stopColor="#e4e4e7" stopOpacity="0.09" />
+                <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
               </radialGradient>
             </defs>
 
-            {/* Ring 1 - Outermost segmented tracking ring */}
+            {/* Ring 1 - Outermost fine orbital ring */}
             <circle
               ref={(el) => {
                 ringRefs.current[0] = el;
@@ -353,13 +353,13 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
               cy="200"
               r="175"
               fill="none"
-              stroke="rgba(0, 229, 255, 0.22)"
-              strokeWidth="0.8"
-              strokeDasharray="4 8"
+              stroke="rgba(255, 255, 255, 0.14)"
+              strokeWidth="0.6"
+              strokeDasharray="3 10"
               style={{ transformOrigin: '200px 200px', willChange: 'transform' }}
             />
 
-            {/* Ring 2 - Thin Caliper Arcs */}
+            {/* Ring 2 - Delicate hairline arcs */}
             <circle
               ref={(el) => {
                 ringRefs.current[1] = el;
@@ -368,13 +368,13 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
               cy="200"
               r="155"
               fill="none"
-              stroke="rgba(0, 229, 255, 0.48)"
-              strokeWidth="1.2"
-              strokeDasharray="50 30 15 30 90 45"
+              stroke="rgba(255, 255, 255, 0.24)"
+              strokeWidth="0.8"
+              strokeDasharray="50 38 14 38"
               style={{ transformOrigin: '200px 200px', willChange: 'transform' }}
             />
 
-            {/* Ring 3 - Fine Ticks */}
+            {/* Ring 3 - Fine dust ticks */}
             <circle
               ref={(el) => {
                 ringRefs.current[2] = el;
@@ -383,13 +383,13 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
               cy="200"
               r="135"
               fill="none"
-              stroke="rgba(125, 211, 252, 0.32)"
-              strokeWidth="1"
-              strokeDasharray="2 10"
+              stroke="rgba(255, 255, 255, 0.16)"
+              strokeWidth="0.65"
+              strokeDasharray="1.5 12"
               style={{ transformOrigin: '200px 200px', willChange: 'transform' }}
             />
 
-            {/* Ring 4 - Inner Segmented Core Boundary */}
+            {/* Ring 4 - Inner orbital boundary */}
             <circle
               ref={(el) => {
                 ringRefs.current[3] = el;
@@ -398,13 +398,13 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
               cy="200"
               r="110"
               fill="none"
-              stroke="rgba(0, 229, 255, 0.58)"
-              strokeWidth="1.5"
-              strokeDasharray="20 10 8 10"
+              stroke="rgba(255, 255, 255, 0.28)"
+              strokeWidth="0.9"
+              strokeDasharray="24 14 8 14"
               style={{ transformOrigin: '200px 200px', willChange: 'transform' }}
             />
 
-            {/* Ring 5 - Inner Focus Circle */}
+            {/* Ring 5 - Soft focus ring */}
             <circle
               ref={(el) => {
                 ringRefs.current[4] = el;
@@ -413,13 +413,13 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
               cy="200"
               r="85"
               fill="none"
-              stroke="rgba(186, 230, 253, 0.62)"
-              strokeWidth="1.2"
-              strokeDasharray="70 20 25 20"
+              stroke="rgba(255, 255, 255, 0.34)"
+              strokeWidth="0.8"
+              strokeDasharray="70 24 20 24"
               style={{ transformOrigin: '200px 200px', willChange: 'transform' }}
             />
 
-            {/* Ring 6 - Tight Core Containment Ring */}
+            {/* Ring 6 - Tight planetary rim */}
             <circle
               ref={(el) => {
                 ringRefs.current[5] = el;
@@ -428,9 +428,9 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
               cy="200"
               r="60"
               fill="none"
-              stroke="#e0f2fe"
-              strokeWidth="1.5"
-              strokeDasharray="10 5"
+              stroke="rgba(255, 255, 255, 0.45)"
+              strokeWidth="0.9"
+              strokeDasharray="12 6"
               style={{ transformOrigin: '200px 200px', willChange: 'transform' }}
             />
 
@@ -443,8 +443,8 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
                   y1="45"
                   x2="200"
                   y2="55"
-                  stroke="rgba(0, 229, 255, 0.45)"
-                  strokeWidth="1"
+                  stroke="rgba(255, 255, 255, 0.28)"
+                  strokeWidth="0.7"
                   transform={`rotate(${deg} 200 200)`}
                 />
               ))}
@@ -478,7 +478,7 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
           {!isExpanding && (
             <div
               ref={hoverRingRef}
-              className="absolute -inset-3 rounded-full border border-cyan-400/0 group-hover:border-cyan-400/40 transition-colors pointer-events-none"
+              className="absolute -inset-3 rounded-full border border-white/0 group-hover:border-white/25 transition-colors pointer-events-none"
               style={{ willChange: 'transform' }}
             />
           )}
@@ -486,19 +486,18 @@ export const MinimalLandingScreen = React.memo(function MinimalLandingScreen({
 
         {/* Minimal Instruction */}
         <motion.div
-          className="mt-12 flex flex-col items-center pointer-events-none"
+          className="mt-10 flex flex-col items-center pointer-events-none"
           style={{ willChange: 'transform, opacity' }}
           initial={{ opacity: 0, y: 10 }}
           animate={{
-            opacity: isExpanding ? 0 : 0.7,
+            opacity: isExpanding ? 0 : 0.78,
             y: isExpanding ? -10 : 0,
           }}
           transition={{ duration: isExpanding ? 0.35 : 0.9, delay: isExpanding ? 0 : 0.2 }}
         >
-          <span className="text-[11px] sm:text-[13px] font-mono tracking-[0.45em] text-cyan-200 uppercase drop-shadow-[0_0_8px_rgba(0,229,255,0.4)] group-hover:text-cyan-100 group-hover:tracking-[0.5em] transition-all">
-            INITIALIZE ZOYA
+          <span className="text-[12px] sm:text-[13px] font-sans font-light tracking-[0.42em] text-white/85 uppercase group-hover:text-white group-hover:tracking-[0.48em] transition-all">
+            Tap to start Zoya
           </span>
-          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400/80 animate-ping mt-3" />
         </motion.div>
       </div>
     </motion.div>

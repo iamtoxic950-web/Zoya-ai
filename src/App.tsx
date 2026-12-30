@@ -1,11 +1,10 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { MinimalLandingScreen } from './components/startup/MinimalLandingScreen';
-import { ZoyaStartingNote } from './components/hud/ZoyaStartingNote';
 import { AICore3D } from './components/AICore3D';
 import { useVoiceAssistant } from './hooks/useVoiceAssistant';
 import { NavigationTab, ZoyaPersonalityMode, ReminderItem } from './types';
 import { ZoyaSideDrawer } from './components/menu/ZoyaSideDrawer';
+import { unlockAudioContext } from './utils/sfx';
 import { ChatView } from './components/views/ChatView';
 import { ImageGenerationView } from './components/views/ImageGenerationView';
 import { ChatHistoryView } from './components/views/ChatHistoryView';
@@ -16,13 +15,11 @@ import { settingsService } from './services/SettingsService';
 import { reminderService } from './services/ReminderService';
 import { chatHistoryService } from './services/ChatHistoryService';
 import { memoryService } from './services/MemoryService';
+import { hydrateFromNativeStorageIfEmpty } from './services/LocalDeviceStorage';
 import { AuthProvider, useAuth } from './context/AuthContext';
-
-type AppPhase = 'LANDING' | 'STARTING_NOTE' | 'ACTIVE';
 
 function ZoyaApp() {
   const { user, uid } = useAuth();
-  const [phase, setPhase] = useState<AppPhase>('LANDING');
   const [activeTab, setActiveTab] = useState<NavigationTab>('home');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [personalityMode, setPersonalityMode] = useState<ZoyaPersonalityMode>(
@@ -30,7 +27,6 @@ function ZoyaApp() {
   );
   const [dueReminder, setDueReminder] = useState<ReminderItem | null>(null);
 
-  const hasInitiatedStartupRef = useRef(false);
   const {
     state,
     errorMsg,
@@ -50,13 +46,19 @@ function ZoyaApp() {
 
   const isConnected = state !== 'DISCONNECTED' && state !== 'ERROR';
 
-  // Synchronize Firestore user records when auth identity changes
+  // Restore device-local memories/data from Android private storage backup if WebView cache was cleared
   useEffect(() => {
     if (uid) {
-      memoryService.loadAllMemories().catch(() => {});
-      chatHistoryService.syncWithServer().catch(() => {});
-      reminderService.syncWithServer().catch(() => {});
-      settingsService.syncWithServer().catch(() => {});
+      hydrateFromNativeStorageIfEmpty()
+        .then((restored) => {
+          if (restored) {
+            memoryService.reloadFromStorage();
+            chatHistoryService.reloadFromStorage();
+            reminderService.reloadFromStorage();
+            settingsService.reloadFromStorage();
+          }
+        })
+        .catch(() => {});
     }
   }, [uid]);
 
@@ -76,16 +78,10 @@ function ZoyaApp() {
     };
   }, []);
 
-  const handleLandingActivated = useCallback(() => {
-    if (hasInitiatedStartupRef.current) return;
-    hasInitiatedStartupRef.current = true;
-    setPhase('STARTING_NOTE');
+  const handleToggleZoya = useCallback(() => {
+    unlockAudioContext().catch(() => {});
     toggleConnection();
   }, [toggleConnection]);
-
-  const handleStartingNoteComplete = useCallback(() => {
-    setPhase('ACTIVE');
-  }, []);
 
   const handleSelectTab = useCallback((tab: NavigationTab) => {
     setActiveTab(tab);
@@ -98,61 +94,42 @@ function ZoyaApp() {
   }, []);
 
   return (
-    <div className="fixed inset-0 bg-[#000103] text-slate-100 overflow-hidden select-none font-mono">
-      {/* 3D Infinite Space & Living Core (Kept mounted in background so voice/audio never breaks) */}
-      {phase !== 'LANDING' && (
-        <motion.div
-          className={`fixed inset-0 w-full h-full transition-opacity duration-500 ${
-            activeTab !== 'home' ? 'opacity-25 pointer-events-none' : 'opacity-100'
-          }`}
-          initial={{ opacity: 0, scale: 1.08 }}
-          animate={{ opacity: activeTab !== 'home' ? 0.25 : 1, scale: 1 }}
-          transition={{ duration: 1.4, ease: [0.22, 1, 0.36, 1] }}
-        >
-          <AICore3D
-            state={state}
-            analyser={analyser}
-            outputAnalyser={outputAnalyser}
-            toggleConnection={toggleConnection}
-            hudMessages={hudMessages}
-            systemLogs={systemLogs}
-            pipelineStage={pipelineStage}
-            isConnected={isConnected}
-            isMicActive={isMicActive}
-            micWarning={micWarning}
-            liveTranscript={liveTranscript}
-            isTranscriptFinal={isTranscriptFinal}
-            requestMicAccess={requestMicAccess}
-            sendTextPrompt={sendTextPrompt}
-            showHud={phase === 'ACTIVE' && activeTab === 'home'}
-            onOpenMenu={() => setIsMenuOpen(true)}
-            dueReminder={dueReminder}
-            onDismissDueReminder={() => setDueReminder(null)}
-            onOpenReminders={() => {
-              setDueReminder(null);
-              setActiveTab('reminders');
-            }}
-          />
-        </motion.div>
-      )}
-
-      {/* Stage 1 & 2: Minimal Core Landing Screen */}
-      <AnimatePresence>
-        {phase === 'LANDING' && (
-          <MinimalLandingScreen onActivated={handleLandingActivated} />
-        )}
-      </AnimatePresence>
-
-      {/* Stage 3: Zoya Holographic Starting Note */}
-      <AnimatePresence>
-        {phase === 'STARTING_NOTE' && (
-          <ZoyaStartingNote onComplete={handleStartingNoteComplete} />
-        )}
-      </AnimatePresence>
+    <div className="fixed inset-0 bg-[#000000] text-white overflow-hidden select-none font-sans">
+      {/* 3D Deep Space & Living White Planet Core (Opens directly with zero entry animation) */}
+      <div
+        className={`fixed inset-0 w-full h-full transition-opacity duration-300 ${
+          activeTab !== 'home' ? 'opacity-25 pointer-events-none' : 'opacity-100'
+        }`}
+      >
+        <AICore3D
+          state={state}
+          analyser={analyser}
+          outputAnalyser={outputAnalyser}
+          toggleConnection={handleToggleZoya}
+          hudMessages={hudMessages}
+          systemLogs={systemLogs}
+          pipelineStage={pipelineStage}
+          isConnected={isConnected}
+          isMicActive={isMicActive}
+          micWarning={micWarning}
+          liveTranscript={liveTranscript}
+          isTranscriptFinal={isTranscriptFinal}
+          requestMicAccess={requestMicAccess}
+          sendTextPrompt={sendTextPrompt}
+          showHud={activeTab === 'home'}
+          onOpenMenu={() => setIsMenuOpen(true)}
+          dueReminder={dueReminder}
+          onDismissDueReminder={() => setDueReminder(null)}
+          onOpenReminders={() => {
+            setDueReminder(null);
+            setActiveTab('reminders');
+          }}
+        />
+      </div>
 
       {/* Feature Views Overlays */}
       <AnimatePresence mode="wait">
-        {phase === 'ACTIVE' && activeTab === 'chat' && (
+        {activeTab === 'chat' && (
           <motion.div
             key="chat-view"
             initial={{ opacity: 0, y: 12 }}
@@ -169,7 +146,7 @@ function ZoyaApp() {
           </motion.div>
         )}
 
-        {phase === 'ACTIVE' && activeTab === 'images' && (
+        {activeTab === 'images' && (
           <motion.div
             key="images-view"
             initial={{ opacity: 0, y: 12 }}
@@ -185,7 +162,7 @@ function ZoyaApp() {
           </motion.div>
         )}
 
-        {phase === 'ACTIVE' && activeTab === 'history' && (
+        {activeTab === 'history' && (
           <motion.div
             key="history-view"
             initial={{ opacity: 0, y: 12 }}
@@ -203,7 +180,7 @@ function ZoyaApp() {
           </motion.div>
         )}
 
-        {phase === 'ACTIVE' && activeTab === 'memory' && (
+        {activeTab === 'memory' && (
           <motion.div
             key="memory-view"
             initial={{ opacity: 0, y: 12 }}
@@ -219,7 +196,7 @@ function ZoyaApp() {
           </motion.div>
         )}
 
-        {phase === 'ACTIVE' && activeTab === 'reminders' && (
+        {activeTab === 'reminders' && (
           <motion.div
             key="reminders-view"
             initial={{ opacity: 0, y: 12 }}
@@ -235,7 +212,7 @@ function ZoyaApp() {
           </motion.div>
         )}
 
-        {phase === 'ACTIVE' && activeTab === 'settings' && (
+        {activeTab === 'settings' && (
           <motion.div
             key="settings-view"
             initial={{ opacity: 0, y: 12 }}
@@ -261,19 +238,27 @@ function ZoyaApp() {
         personalityMode={personalityMode}
       />
 
-      {/* Diagnostic Alert Banner */}
-      {state === 'ERROR' && phase === 'ACTIVE' && (
+      {/* Clean Connection Notice */}
+      {state === 'ERROR' && (
         <motion.div
-          initial={{ opacity: 0, y: -20 }}
+          initial={{ opacity: 0, y: -12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded border border-red-500/80 bg-red-950/90 backdrop-blur-md text-red-200 text-[10px] tracking-wider uppercase shadow-[0_0_20px_rgba(255,0,0,0.4)] flex items-center gap-3 pointer-events-auto"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full liquid-glass text-white/90 text-[11px] flex items-center gap-3 pointer-events-auto max-w-[92vw]"
         >
-          <span>ALERT: {errorMsg || 'CONNECTION RECONNECTING...'}</span>
+          <span className="truncate">{errorMsg || 'Connection interrupted.'}</span>
           <button
-            onClick={toggleConnection}
-            className="px-2 py-0.5 rounded border border-red-400 bg-red-900/50 hover:bg-red-800 text-white font-bold cursor-pointer transition-colors"
+            type="button"
+            onClick={() => setActiveTab('settings')}
+            className="text-white/60 hover:text-white underline cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
-            RETRY
+            Settings
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleZoya}
+            className="px-3 py-1 rounded-full bg-white/[0.14] border border-white/[0.24] hover:bg-white/[0.22] text-white font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          >
+            Retry
           </button>
         </motion.div>
       )}

@@ -19,7 +19,7 @@ class AccessibilityManager(private val context: Context) {
 
     fun readScreenText(): String {
         val service = ZoyaAccessibilityService.instance
-        return service?.extractActiveScreenText() ?: "Accessibility Service is not enabled. Please enable Zoya in Android Settings > Accessibility."
+        return service?.extractActiveScreenText() ?: "Accessibility Service is not enabled. Please enable NEC in Android Settings > Accessibility."
     }
 
     fun performAction(action: String, textToTap: String?): Boolean {
@@ -36,7 +36,7 @@ class OverlayManager(private val context: Context) {
     }
 
     fun showOverlay(text: String? = null): Boolean {
-        return floatingHUD.show(text ?: "ZOYA AI")
+        return floatingHUD.show(text ?: "NEC")
     }
 
     fun hideOverlay(): Boolean {
@@ -125,7 +125,7 @@ class DeviceManager(private val context: Context) {
 
     fun writeClipboard(text: String): Boolean {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-        val clip = ClipData.newPlainText("Zoya Assistant", text)
+        val clip = ClipData.newPlainText("NEC Assistant", text)
         cm.setPrimaryClip(clip)
         return true
     }

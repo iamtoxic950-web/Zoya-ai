@@ -1,6 +1,5 @@
-import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { UserSettings, ZoyaPersonalityMode } from '../types';
-import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
+import { scheduleNativeBackupSync } from './LocalDeviceStorage';
 
 const SETTINGS_STORAGE_KEY = 'zoya_settings_v3';
 
@@ -17,7 +16,6 @@ type SettingsListener = (settings: UserSettings) => void;
 class SettingsService {
   private currentSettings: UserSettings = DEFAULT_SETTINGS;
   private listeners: Set<SettingsListener> = new Set();
-  private isLoaded = false;
 
   constructor() {
     this.loadFromStorage();
@@ -39,6 +37,7 @@ class SettingsService {
     try {
       this.currentSettings = settings;
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+      scheduleNativeBackupSync();
       this.notify();
     } catch (e) {
       console.warn('[SettingsService] Storage save error:', e);
@@ -61,36 +60,14 @@ class SettingsService {
     return () => this.listeners.delete(listener);
   }
 
-  /**
-   * Syncs user settings from Cloud Firestore.
-   */
   public async syncWithServer(): Promise<UserSettings> {
-    const user = auth.currentUser;
-    if (!user) return this.currentSettings;
+    return this.loadFromStorage();
+  }
 
-    const path = `users/${user.uid}/settings/preferences`;
-    try {
-      const docRef = doc(db, 'users', user.uid, 'settings', 'preferences');
-      const snap = await getDoc(docRef);
-      if (snap.exists()) {
-        const data = snap.data();
-        const merged: UserSettings = {
-          voiceName: data.voiceName || this.currentSettings.voiceName,
-          autoSpeakChat: typeof data.autoSpeakChat === 'boolean' ? data.autoSpeakChat : this.currentSettings.autoSpeakChat,
-          personalityMode: data.personalityMode || this.currentSettings.personalityMode,
-          responseStyle: data.responseStyle || this.currentSettings.responseStyle,
-          glowIntensity: data.glowIntensity || this.currentSettings.glowIntensity
-        };
-        this.saveToStorage(merged);
-        this.isLoaded = true;
-        return merged;
-      }
-    } catch (e) {
-      console.warn('[SettingsService] Firestore load error:', e);
-    }
-
-    this.isLoaded = true;
-    return this.currentSettings;
+  public reloadFromStorage(): UserSettings {
+    const loaded = this.loadFromStorage();
+    this.notify();
+    return loaded;
   }
 
   public getSettings(): UserSettings {
@@ -103,28 +80,6 @@ class SettingsService {
       ...partial
     };
     this.saveToStorage(updated);
-
-    const user = auth.currentUser;
-    if (user) {
-      const path = `users/${user.uid}/settings/preferences`;
-      try {
-        const docRef = doc(db, 'users', user.uid, 'settings', 'preferences');
-        setDoc(
-          docRef,
-          {
-            uid: user.uid,
-            ...updated,
-            updatedAt: new Date().toISOString()
-          },
-          { merge: true }
-        ).catch((e) => {
-          handleFirestoreError(e, OperationType.UPDATE, path);
-        });
-      } catch (e) {
-        console.warn('[SettingsService] Firestore save error:', e);
-      }
-    }
-
     return updated;
   }
 
@@ -134,13 +89,6 @@ class SettingsService {
 
   public resetToDefaults(): UserSettings {
     this.saveToStorage(DEFAULT_SETTINGS);
-    const user = auth.currentUser;
-    if (user) {
-      try {
-        const docRef = doc(db, 'users', user.uid, 'settings', 'preferences');
-        setDoc(docRef, { uid: user.uid, ...DEFAULT_SETTINGS, updatedAt: new Date().toISOString() });
-      } catch {}
-    }
     return DEFAULT_SETTINGS;
   }
 }

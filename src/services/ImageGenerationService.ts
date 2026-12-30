@@ -1,6 +1,5 @@
-import { doc, setDoc, collection, getDocs, query, orderBy, limit } from 'firebase/firestore';
-import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
 import { getApiEndpoint } from '../config/api';
+import { getLocalDeviceId } from './LocalDeviceStorage';
 
 export type ImageGenerationErrorType = 'QUOTA_EXHAUSTED' | 'PAID_REQUIRED' | 'NETWORK_ERROR' | 'UNKNOWN';
 
@@ -18,7 +17,7 @@ export interface GeneratedImageMetadata {
   aspectRatio: string;
   createdAt: number;
   provider: string;
-  localImageDataUrl?: string; // Kept in-memory or localStorage, NOT saved in Firestore document
+  localImageDataUrl?: string;
 }
 
 export interface ImageGenOptions {
@@ -32,13 +31,12 @@ export interface GeneratedImageResult {
   metadata: GeneratedImageMetadata;
 }
 
+const IMAGE_HISTORY_KEY = 'zoya_image_history_v1';
+
 class ImageGenerationService {
   private lastRequestTime = 0;
-  private readonly MIN_REQUEST_INTERVAL_MS = 3000; // Prevent rapid spam/retries
+  private readonly MIN_REQUEST_INTERVAL_MS = 3000;
 
-  /**
-   * Clean abstracted image generation call.
-   */
   public async generateImage(
     prompt: string,
     aspectRatio = '1:1',
@@ -53,13 +51,14 @@ class ImageGenerationService {
       } as ImageGenerationError;
     }
 
-    // Rate limiting debounce to prevent rapid automatic retry loops
     const now = Date.now();
     if (now - this.lastRequestTime < this.MIN_REQUEST_INTERVAL_MS) {
-      const waitSeconds = Math.ceil((this.MIN_REQUEST_INTERVAL_MS - (now - this.lastRequestTime)) / 1000);
+      const waitSeconds = Math.ceil(
+        (this.MIN_REQUEST_INTERVAL_MS - (now - this.lastRequestTime)) / 1000
+      );
       throw {
         type: 'QUOTA_EXHAUSTED',
-        message: `Please wait ${waitSeconds}s before generating another visual artifact.`,
+        message: `Please wait ${waitSeconds}s before generating another image.`,
         canRetry: true,
         retryAfterSeconds: waitSeconds
       } as ImageGenerationError;
@@ -67,29 +66,26 @@ class ImageGenerationService {
     this.lastRequestTime = now;
 
     const endpoint = getApiEndpoint('/api/generate-image');
+    const deviceId = getLocalDeviceId();
 
     let response: Response;
     try {
-      const user = auth.currentUser;
-      const token = user ? await user.getIdToken().catch(() => null) : null;
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-
       response = await fetch(endpoint, {
         method: 'POST',
-        headers,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Zoya-Device-Id': deviceId
+        },
         body: JSON.stringify({
           prompt: trimmed,
           aspectRatio
         }),
         signal: options?.signal
       });
-    } catch (networkErr: any) {
+    } catch {
       throw {
         type: 'NETWORK_ERROR',
-        message: 'Network connection glitch. Please check your connectivity and try again.',
+        message: 'Network error. Please check your connection and try again.',
         canRetry: true
       } as ImageGenerationError;
     }
@@ -98,22 +94,24 @@ class ImageGenerationService {
     const hasError = !response.ok || data.success === false || Boolean(data.error && !data.imageUrl);
 
     if (hasError) {
-      if (response.status === 401) {
-        throw {
-          type: 'UNKNOWN',
-          message: 'Please sign in with Google in the menu to generate images.',
-          canRetry: false
-        } as ImageGenerationError;
-      }
-
       const errText = (data.error || '').toLowerCase();
-      const isPaidRequired = data.requiresPaidKey || errText.includes('limit: 0') || errText.includes('freetier') || errText.includes('billing') || errText.includes('paid');
-      const isQuota = data.isQuota || response.status === 429 || errText.includes('quota') || errText.includes('resource_exhausted');
+      const isPaidRequired =
+        data.requiresPaidKey ||
+        errText.includes('limit: 0') ||
+        errText.includes('freetier') ||
+        errText.includes('billing') ||
+        errText.includes('paid');
+      const isQuota =
+        data.isQuota ||
+        response.status === 429 ||
+        errText.includes('quota') ||
+        errText.includes('resource_exhausted');
 
       if (isPaidRequired) {
         throw {
           type: 'PAID_REQUIRED',
-          message: 'Image synthesis models are unavailable on this free Google Cloud project because they require billing enabled. All voice, chat, memory, and reminder features remain fully functional.',
+          message:
+            'Image generation is unavailable on this free backend key because it requires billing. Voice, chat, memory, and reminders remain active.',
           canRetry: false
         } as ImageGenerationError;
       }
@@ -121,7 +119,7 @@ class ImageGenerationService {
       if (isQuota) {
         throw {
           type: 'QUOTA_EXHAUSTED',
-          message: 'Image generation rate limit reached. Please wait a moment before trying again.',
+          message: 'Image rate limit reached. Please wait a moment and try again.',
           canRetry: true,
           retryAfterSeconds: 30
         } as ImageGenerationError;
@@ -129,7 +127,7 @@ class ImageGenerationService {
 
       throw {
         type: 'UNKNOWN',
-        message: data.error || `Server returned an error (${response.status}). Please refine your prompt and try again.`,
+        message: data.error || `Server error (${response.status}). Please try again.`,
         canRetry: true
       } as ImageGenerationError;
     }
@@ -137,17 +135,15 @@ class ImageGenerationService {
     if (!data.imageUrl) {
       throw {
         type: 'UNKNOWN',
-        message: 'Model did not produce an image. Please refine your prompt and try again.',
+        message: 'No image returned. Please refine your prompt and try again.',
         canRetry: true
       } as ImageGenerationError;
     }
 
-    const currentUid = auth.currentUser?.uid || 'guest';
-    const imageId = `img_${Date.now()}_${Math.random().toString(36).substring(7)}`;
-
+    const imageId = `img_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     const metadata: GeneratedImageMetadata = {
       id: imageId,
-      uid: currentUid,
+      uid: deviceId,
       prompt: trimmed,
       aspectRatio,
       createdAt: Date.now(),
@@ -155,12 +151,19 @@ class ImageGenerationService {
       localImageDataUrl: data.imageUrl
     };
 
-    // Save metadata ONLY to Cloud Firestore (never huge base64 strings in Firestore!)
-    if (auth.currentUser && !auth.currentUser.isAnonymous) {
-      this.saveImageMetadataToFirestore(metadata).catch((e) => {
-        console.warn('[ImageGen] Could not save metadata to Firestore:', e);
-      });
-    }
+    // Save lightweight metadata locally on this device only
+    try {
+      const prev = await this.getUserImageHistory();
+      const lightweight = {
+        id: metadata.id,
+        uid: metadata.uid,
+        prompt: metadata.prompt,
+        aspectRatio: metadata.aspectRatio,
+        createdAt: metadata.createdAt,
+        provider: metadata.provider
+      };
+      localStorage.setItem(IMAGE_HISTORY_KEY, JSON.stringify([lightweight, ...prev].slice(0, 30)));
+    } catch {}
 
     return {
       imageUrl: data.imageUrl,
@@ -169,46 +172,15 @@ class ImageGenerationService {
     };
   }
 
-  /**
-   * Saves lightweight metadata to Firestore under users/{uid}/generatedImages/{imageId}.
-   */
-  public async saveImageMetadataToFirestore(metadata: GeneratedImageMetadata): Promise<void> {
-    const user = auth.currentUser;
-    if (!user) return;
-
-    const path = `users/${user.uid}/generatedImages/${metadata.id}`;
-    try {
-      const docRef = doc(db, 'users', user.uid, 'generatedImages', metadata.id);
-      await setDoc(docRef, {
-        id: metadata.id,
-        uid: user.uid,
-        prompt: metadata.prompt,
-        aspectRatio: metadata.aspectRatio,
-        createdAt: metadata.createdAt,
-        provider: metadata.provider
-      });
-    } catch (e) {
-      handleFirestoreError(e, OperationType.CREATE, path);
-    }
-  }
-
-  /**
-   * Loads user's previous generated images metadata from Cloud Firestore.
-   */
   public async getUserImageHistory(): Promise<GeneratedImageMetadata[]> {
-    const user = auth.currentUser;
-    if (!user) return [];
-
-    const path = `users/${user.uid}/generatedImages`;
     try {
-      const colRef = collection(db, 'users', user.uid, 'generatedImages');
-      const q = query(colRef, orderBy('createdAt', 'desc'), limit(25));
-      const snap = await getDocs(q);
-      return snap.docs.map((d) => d.data() as GeneratedImageMetadata);
-    } catch (e) {
-      handleFirestoreError(e, OperationType.LIST, path);
-      return [];
-    }
+      const raw = localStorage.getItem(IMAGE_HISTORY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed as GeneratedImageMetadata[];
+      }
+    } catch {}
+    return [];
   }
 }
 

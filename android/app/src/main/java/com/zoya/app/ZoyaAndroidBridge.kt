@@ -1,19 +1,38 @@
 package com.zoya.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
+import java.io.File
 
-@CapacitorPlugin(name = "ZoyaAndroidBridge")
+@CapacitorPlugin(
+    name = "ZoyaAndroidBridge",
+    permissions = [
+        Permission(
+            alias = "storage",
+            strings = [
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ]
+        )
+    ]
+)
 class ZoyaAndroidBridge : Plugin() {
 
     private lateinit var dispatcher: FunctionDispatcher
+    private val localBackupFileName = "zoya_local_data.json"
 
     override fun load() {
         super.load()
@@ -63,6 +82,75 @@ class ZoyaAndroidBridge : Plugin() {
     }
 
     @PluginMethod
+    fun getStorageStatus(call: PluginCall) {
+        val scoped = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val legacyGranted = if (scoped) {
+            true
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ) == PackageManager.PERMISSION_GRANTED
+        }
+        val backupFile = File(context.filesDir, localBackupFileName)
+        call.resolve(
+            JSObject().apply {
+                put("granted", legacyGranted)
+                put("scoped", scoped)
+                put("hasBackupFile", backupFile.exists())
+                put("path", backupFile.name)
+            }
+        )
+    }
+
+    @PluginMethod
+    fun requestStoragePermission(call: PluginCall) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Android 11+ uses isolated app-private storage automatically without broad permissions
+            call.resolve(JSObject().put("granted", true).put("scoped", true))
+            return
+        }
+        if (getPermissionState("storage") == PermissionState.GRANTED) {
+            call.resolve(JSObject().put("granted", true).put("scoped", false))
+            return
+        }
+        requestPermissionForAlias("storage", call, "storagePermissionCallback")
+    }
+
+    @PermissionCallback
+    private fun storagePermissionCallback(call: PluginCall) {
+        val granted = getPermissionState("storage") == PermissionState.GRANTED
+        call.resolve(JSObject().put("granted", granted).put("scoped", false))
+    }
+
+    @PluginMethod
+    fun saveLocalData(call: PluginCall) {
+        val data = call.getString("data") ?: ""
+        return try {
+            val file = File(context.filesDir, localBackupFileName)
+            file.writeText(data, Charsets.UTF_8)
+            call.resolve(JSObject().put("success", true).put("path", file.name))
+        } catch (e: Exception) {
+            call.resolve(JSObject().put("success", false).put("message", e.message ?: "Write failed"))
+        }
+    }
+
+    @PluginMethod
+    fun loadLocalData(call: PluginCall) {
+        return try {
+            val file = File(context.filesDir, localBackupFileName)
+            val data = if (file.exists()) file.readText(Charsets.UTF_8) else ""
+            call.resolve(JSObject().put("success", file.exists()).put("data", data))
+        } catch (e: Exception) {
+            call.resolve(JSObject().put("success", false).put("data", ""))
+        }
+    }
+
+    @PluginMethod
     fun checkOverlayPermission(call: PluginCall) {
         val granted = dispatcher.overlayManager.hasPermission()
         call.resolve(JSObject().put("granted", granted))
@@ -93,7 +181,7 @@ class ZoyaAndroidBridge : Plugin() {
 
     @PluginMethod
     fun showHUD(call: PluginCall) {
-        val text = call.getString("text") ?: "ZOYA AI"
+        val text = call.getString("text") ?: "NEC"
         val success = dispatcher.overlayManager.showOverlay(text)
         call.resolve(JSObject().put("success", success))
     }
@@ -144,6 +232,44 @@ class ZoyaAndroidBridge : Plugin() {
     fun isMacroDroidAvailable(call: PluginCall) {
         val available = dispatcher.macroDroidBridge.isAvailable()
         call.resolve(JSObject().put("available", available))
+    }
+
+    @PluginMethod
+    fun getMacroDroidStatus(call: PluginCall) {
+        val status = dispatcher.macroDroidBridge.getStatus()
+        call.resolve(
+            JSObject().apply {
+                put("installed", status.optBoolean("installed", false))
+                put("receiverReady", status.optBoolean("receiverReady", false))
+                put("available", status.optBoolean("available", false))
+                put("packageName", status.optString("packageName", MacroDroidBridge.MACRODROID_PACKAGE_NAME))
+                put("action", status.optString("action", MacroDroidBridge.ACTION_MACRODROID_COMMAND))
+            }
+        )
+    }
+
+    @PluginMethod
+    fun openMacroDroid(call: PluginCall) {
+        val res = dispatcher.macroDroidBridge.openMacroDroid()
+        call.resolve(
+            JSObject().apply {
+                put("success", res.optBoolean("success", false))
+                put("opened", res.optString("opened", "none"))
+                put("message", res.optString("message", ""))
+            }
+        )
+    }
+
+    @PluginMethod
+    fun testMacroDroidConnection(call: PluginCall) {
+        val res = dispatcher.macroDroidBridge.sendTestPing()
+        call.resolve(
+            JSObject().apply {
+                put("success", res.optBoolean("success", false))
+                put("action", res.optString("action", "PING_TEST"))
+                put("message", res.optString("message", ""))
+            }
+        )
     }
 
     @PluginMethod

@@ -1,16 +1,5 @@
-import {
-  collection,
-  doc,
-  getDocs,
-  setDoc,
-  deleteDoc,
-  query,
-  orderBy,
-  limit,
-  writeBatch
-} from 'firebase/firestore';
 import { Conversation, ChatMessage } from '../types';
-import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
+import { scheduleNativeBackupSync } from './LocalDeviceStorage';
 
 const CHAT_STORAGE_KEY = 'zoya_chat_history_v2';
 const ACTIVE_CONV_KEY = 'zoya_active_conv_id';
@@ -21,7 +10,6 @@ class ChatHistoryService {
   private conversations: Conversation[] = [];
   private activeConversationId: string | null = null;
   private listeners: Set<HistoryListener> = new Set();
-  private isSyncing = false;
 
   constructor() {
     this.loadFromStorage();
@@ -47,7 +35,10 @@ class ChatHistoryService {
     try {
       const raw = localStorage.getItem(CHAT_STORAGE_KEY);
       if (raw) {
-        this.conversations = JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          this.conversations = parsed;
+        }
       }
       this.activeConversationId = localStorage.getItem(ACTIVE_CONV_KEY);
       if (!this.activeConversationId && this.conversations.length > 0) {
@@ -63,76 +54,21 @@ class ChatHistoryService {
     try {
       this.conversations = convs;
       localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(convs));
+      scheduleNativeBackupSync();
       this.notify();
     } catch (e) {
       console.warn('[ChatHistoryService] Storage save error:', e);
     }
   }
 
-  /**
-   * Syncs conversations and recent messages from Cloud Firestore.
-   */
   public async syncWithServer(): Promise<Conversation[]> {
-    const user = auth.currentUser;
-    if (!user) {
-      return this.loadFromStorage();
-    }
+    return [...this.loadFromStorage()];
+  }
 
-    if (this.isSyncing) return this.conversations;
-    this.isSyncing = true;
-
-    const path = `users/${user.uid}/conversations`;
-    try {
-      const colRef = collection(db, 'users', user.uid, 'conversations');
-      const q = query(colRef, orderBy('updatedAt', 'desc'), limit(30));
-      const snap = await getDocs(q);
-
-      const firestoreConvs: Conversation[] = [];
-
-      for (const d of snap.docs) {
-        const data = d.data();
-        const convId = d.id;
-
-        // Fetch messages for each conversation
-        let messages: ChatMessage[] = [];
-        try {
-          const msgColRef = collection(db, 'users', user.uid, 'conversations', convId, 'messages');
-          const msgQuery = query(msgColRef, orderBy('timestamp', 'asc'), limit(100));
-          const msgSnap = await getDocs(msgQuery);
-          messages = msgSnap.docs.map((md) => {
-            const mData = md.data();
-            return {
-              id: md.id,
-              sender: mData.role === 'model' || mData.role === 'zoya' ? 'zoya' : 'user',
-              text: mData.content || '',
-              timestamp: mData.timestamp || Date.now()
-            };
-          });
-        } catch {
-          // If subcollection messages not fetched, fallback to empty
-        }
-
-        firestoreConvs.push({
-          id: convId,
-          title: data.title || 'Conversation',
-          createdAt: data.createdAt || Date.now(),
-          updatedAt: data.updatedAt || Date.now(),
-          type: data.type || 'text',
-          messages
-        });
-      }
-
-      if (firestoreConvs.length > 0) {
-        this.saveToStorage(firestoreConvs);
-        this.isSyncing = false;
-        return firestoreConvs;
-      }
-    } catch (e) {
-      console.warn('[ChatHistoryService] Firestore sync error, using local storage:', e);
-    }
-
-    this.isSyncing = false;
-    return this.conversations;
+  public reloadFromStorage(): Conversation[] {
+    const loaded = this.loadFromStorage();
+    this.notify();
+    return [...loaded];
   }
 
   public getActiveConversationId(): string | null {
@@ -141,15 +77,19 @@ class ChatHistoryService {
 
   public setActiveConversationId(id: string | null) {
     this.activeConversationId = id;
-    if (id) {
-      localStorage.setItem(ACTIVE_CONV_KEY, id);
-    } else {
-      localStorage.removeItem(ACTIVE_CONV_KEY);
-    }
+    try {
+      if (id) {
+        localStorage.setItem(ACTIVE_CONV_KEY, id);
+      } else {
+        localStorage.removeItem(ACTIVE_CONV_KEY);
+      }
+    } catch {}
     this.notify();
   }
 
-  public async getOrCreateActiveConversation(defaultType: 'voice' | 'text' = 'text'): Promise<Conversation> {
+  public async getOrCreateActiveConversation(
+    defaultType: 'voice' | 'text' = 'text'
+  ): Promise<Conversation> {
     if (this.activeConversationId) {
       const found = this.conversations.find((c) => c.id === this.activeConversationId);
       if (found) return found;
@@ -163,40 +103,26 @@ class ChatHistoryService {
     return this.createConversation('Active Session', defaultType);
   }
 
-  public async createConversation(title = 'New Conversation', type: 'voice' | 'text' = 'text'): Promise<Conversation> {
-    const user = auth.currentUser;
-    const convId = `conv_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+  public async createConversation(
+    title = 'New Conversation',
+    type: 'voice' | 'text' = 'text'
+  ): Promise<Conversation> {
+    const convId = `conv_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const now = Date.now();
 
     const newConv: Conversation = {
       id: convId,
       title,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      createdAt: now,
+      updatedAt: now,
       type,
       messages: []
     };
 
     const current = this.loadFromStorage();
-    const updated = [newConv, ...current];
+    const updated = [newConv, ...current].slice(0, 60);
     this.saveToStorage(updated);
     this.setActiveConversationId(newConv.id);
-
-    if (user) {
-      const path = `users/${user.uid}/conversations/${convId}`;
-      try {
-        const docRef = doc(db, 'users', user.uid, 'conversations', convId);
-        await setDoc(docRef, {
-          id: convId,
-          uid: user.uid,
-          title,
-          type,
-          createdAt: newConv.createdAt,
-          updatedAt: newConv.updatedAt
-        });
-      } catch (e) {
-        handleFirestoreError(e, OperationType.CREATE, path);
-      }
-    }
 
     return newConv;
   }
@@ -206,14 +132,14 @@ class ChatHistoryService {
     message: { sender: 'user' | 'zoya'; text: string; audioBase64?: string }
   ): Promise<Conversation> {
     const current = this.loadFromStorage();
-    let convIndex = current.findIndex((c) => c.id === conversationId);
+    const convIndex = current.findIndex((c) => c.id === conversationId);
 
     if (convIndex === -1) {
       const created = await this.createConversation(message.text.slice(0, 30));
       return this.addMessage(created.id, message);
     }
 
-    const messageId = `msg_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+    const messageId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     const newMessage: ChatMessage = {
       id: messageId,
       sender: message.sender,
@@ -223,7 +149,7 @@ class ChatHistoryService {
     };
 
     const target = current[convIndex];
-    const updatedMessages = [...target.messages, newMessage];
+    const updatedMessages = [...target.messages, newMessage].slice(-120);
 
     let newTitle = target.title;
     if (
@@ -245,34 +171,6 @@ class ChatHistoryService {
     current.sort((a, b) => b.updatedAt - a.updatedAt);
     this.saveToStorage([...current]);
 
-    // Persist to Cloud Firestore: update conversation and insert message document
-    const user = auth.currentUser;
-    if (user) {
-      try {
-        const convRef = doc(db, 'users', user.uid, 'conversations', conversationId);
-        await setDoc(
-          convRef,
-          {
-            title: newTitle,
-            updatedAt: updatedConv.updatedAt
-          },
-          { merge: true }
-        );
-
-        const msgRef = doc(db, 'users', user.uid, 'conversations', conversationId, 'messages', messageId);
-        await setDoc(msgRef, {
-          id: messageId,
-          uid: user.uid,
-          conversationId,
-          role: message.sender === 'user' ? 'user' : 'model',
-          content: message.text,
-          timestamp: newMessage.timestamp
-        });
-      } catch (e) {
-        console.warn('[ChatHistoryService] Firestore message write warning:', e);
-      }
-    }
-
     return updatedConv;
   }
 
@@ -287,16 +185,6 @@ class ChatHistoryService {
     current[idx].title = trimmed;
     current[idx].updatedAt = Date.now();
     this.saveToStorage([...current]);
-
-    const user = auth.currentUser;
-    if (user) {
-      try {
-        const convRef = doc(db, 'users', user.uid, 'conversations', id);
-        await setDoc(convRef, { title: trimmed, updatedAt: Date.now() }, { merge: true });
-      } catch (e) {
-        console.warn('[ChatHistoryService] Rename conversation error:', e);
-      }
-    }
   }
 
   public async deleteConversation(id: string): Promise<void> {
@@ -307,37 +195,11 @@ class ChatHistoryService {
     if (this.activeConversationId === id) {
       this.setActiveConversationId(filtered.length > 0 ? filtered[0].id : null);
     }
-
-    const user = auth.currentUser;
-    if (user) {
-      const path = `users/${user.uid}/conversations/${id}`;
-      try {
-        const convRef = doc(db, 'users', user.uid, 'conversations', id);
-        await deleteDoc(convRef);
-      } catch (e) {
-        handleFirestoreError(e, OperationType.DELETE, path);
-      }
-    }
   }
 
   public async clearAllConversations(): Promise<void> {
-    const current = [...this.conversations];
     this.saveToStorage([]);
     this.setActiveConversationId(null);
-
-    const user = auth.currentUser;
-    if (user && current.length > 0) {
-      try {
-        const batch = writeBatch(db);
-        current.forEach((c) => {
-          const ref = doc(db, 'users', user.uid, 'conversations', c.id);
-          batch.delete(ref);
-        });
-        await batch.commit();
-      } catch (e) {
-        console.warn('[ChatHistoryService] Clear conversations Firestore warning:', e);
-      }
-    }
   }
 
   public getAllConversations(): Conversation[] {

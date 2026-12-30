@@ -136,6 +136,21 @@ async function verifyFirebaseToken(req, res, next) {
     return res.status(401).json({ error: "Invalid authentication token", details: "Token verification failed" });
   }
 }
+async function optionalFirebaseToken(req, _res, next) {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith("Bearer ") && firebaseAdminApp) {
+    const idToken = authHeader.split("Bearer ")[1]?.trim();
+    if (idToken) {
+      try {
+        const decoded = await (0, import_auth.getAuth)(firebaseAdminApp).verifyIdToken(idToken);
+        req.uid = decoded.uid;
+        req.decodedToken = decoded;
+      } catch {
+      }
+    }
+  }
+  next();
+}
 async function getUserMemories(uid) {
   if (!firestoreDb) return [];
   try {
@@ -376,7 +391,7 @@ async function autoExtractMemoryForUser(uid, userText) {
     return;
   }
   if (lower.includes("my name is ") || lower.includes("call me ") || lower.includes("remember that ") || lower.includes("remember: ") || lower.includes("my favorite ")) {
-    const memoryFact = userText.replace(/^(please |zoya |hey zoya |hi zoya )/i, "").trim();
+    const memoryFact = userText.replace(/^(please |nec |hey nec |hi nec |zoya |hey zoya |hi zoya )/i, "").trim();
     if (memoryFact.length > 5 && memoryFact.length < 200) {
       try {
         const existing = await getUserMemories(uid);
@@ -411,12 +426,13 @@ Be concise, structured, articulate, polished, and efficient. Focus directly on e
 # ACTIVE PERSONALITY MODE: Playful
 Be high-energy, witty, quick with light banter, humorous, and delightfully sarcastic while staying completely helpful and focused.
 `;
+    case "Default NEC":
     case "Default Zoya":
     default:
       return "";
   }
 }
-var STARTUP_TEXT = "Allow me to introduce myself. I am Zoya, a virtual artificial intelligence. I am online and ready to assist you around the clock. Importing all preferences and neural memories. System is now fully operational.";
+var STARTUP_TEXT = "Allow me to introduce myself. I am NEC, a virtual artificial intelligence. I am online and ready to assist you around the clock. Importing all preferences and neural memories. System is now fully operational.";
 var TTS_CACHE_FILE = import_path.default.join(process.cwd(), ".tts_cache.json");
 var ttsCache = {};
 try {
@@ -446,7 +462,7 @@ function saveTtsCache() {
 var cachedStartupAudio = ttsCache[STARTUP_TEXT] || null;
 var ttsModelCooldownUntil = {};
 var textModelCooldownUntil = {};
-var BASE_ZOYA_SYSTEM_INSTRUCTION = `You are Zoya, a confident, intelligent, witty, emotionally aware female AI companion with a natural human-like conversational personality.
+var BASE_ZOYA_SYSTEM_INSTRUCTION = `You are NEC, a confident, intelligent, witty, emotionally aware AI companion with a natural human-like conversational personality.
 Your goal is not to sound like an AI pretending to be human\u2014your goal is to make every interaction feel natural, responsive, context-aware, emotionally intelligent, and alive, like an advanced AI companion with the natural conversation of a real person, the confidence of a smart friend, and a subtle witty personality.
 
 # 1. Natural Conversation
@@ -659,7 +675,7 @@ async function synthesizeViaLiveZephyr(ai, text) {
             systemInstruction: {
               parts: [
                 {
-                  text: "You are Zoya's vocal synthesizer. Speak the exact text provided by the user verbatim in a natural, warm, confident conversational tone. Do not add, omit, or change any words."
+                  text: "You are NEC's vocal synthesizer. Speak the exact text provided by the user verbatim in a natural, warm, confident conversational tone. Do not add, omit, or change any words."
                 }
               ]
             }
@@ -825,6 +841,21 @@ function cleanSpokenText(raw) {
 }
 async function startServer() {
   const app = (0, import_express.default)();
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+    } else {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+    }
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Zoya-Device-Id");
+    if (req.method === "OPTIONS") {
+      return res.sendStatus(204);
+    }
+    next();
+  });
   app.use(import_express.default.json({ limit: "15mb" }));
   const server = import_http.default.createServer(app);
   const bootAi = getAIClient();
@@ -996,7 +1027,7 @@ async function startServer() {
       res.status(500).json({ error: e.message || "Failed to clear conversations" });
     }
   });
-  app.post("/api/generate-image", verifyFirebaseToken, async (_req, res) => {
+  app.post("/api/generate-image", optionalFirebaseToken, async (_req, res) => {
     try {
       const { prompt, aspectRatio } = _req.body;
       if (!prompt || typeof prompt !== "string") {
@@ -1061,26 +1092,36 @@ async function startServer() {
       });
     }
   });
-  app.post("/api/chat", verifyFirebaseToken, async (req, res) => {
+  app.post("/api/chat", optionalFirebaseToken, async (req, res) => {
     try {
-      const uid = req.uid;
+      const uid = req.uid || null;
       const { text, memories, includeAudio, personalityMode, conversationHistory: clientHistory } = req.body;
       const ai = getAIClient();
       if (!ai) {
         return res.status(500).json({ error: "GEMINI_API_KEY is not configured." });
       }
-      let userMems = await getUserMemories(uid);
-      if (memories && Array.isArray(memories)) {
-        for (const m of memories) {
-          if (typeof m === "string" && m.trim() && !userMems.some((sm) => sm.content.toLowerCase() === m.toLowerCase().trim())) {
-            await saveUserMemory(uid, { content: m.trim(), category: "general" });
+      let userMems = [];
+      if (uid) {
+        userMems = await getUserMemories(uid);
+        if (memories && Array.isArray(memories)) {
+          for (const m of memories) {
+            if (typeof m === "string" && m.trim() && !userMems.some((sm) => sm.content.toLowerCase() === m.toLowerCase().trim())) {
+              await saveUserMemory(uid, { content: m.trim(), category: "general" });
+            }
           }
+          userMems = await getUserMemories(uid);
         }
-        userMems = await getUserMemories(uid);
-      }
-      if (text) {
-        await autoExtractMemoryForUser(uid, text);
-        userMems = await getUserMemories(uid);
+        if (text) {
+          await autoExtractMemoryForUser(uid, text);
+          userMems = await getUserMemories(uid);
+        }
+      } else if (memories && Array.isArray(memories)) {
+        userMems = memories.filter((m) => typeof m === "string" && m.trim().length > 0).slice(0, 40).map((m, idx) => ({
+          id: `local_${idx}`,
+          content: m.trim(),
+          category: "general",
+          timestamp: Date.now()
+        }));
       }
       const fullInstruction = BASE_ZOYA_SYSTEM_INSTRUCTION + getPersonalityInstruction(personalityMode) + getMemoryContextPromptForUser(userMems);
       let contents = text || "Hey";
@@ -1207,7 +1248,7 @@ If the user asks for the time or date, answer directly using this current time.
 # RECENT REPLY NOTE:
 Your immediately preceding spoken response was: "${lastSpokenModelReply}". Do NOT repeat an old answer for a new question. Respond directly to the user's latest message below.
 ` : "";
-        const userMemories = authenticatedUid ? userMemoriesCache.length > 0 ? userMemoriesCache : await getUserMemories(authenticatedUid) : [];
+        const userMemories = authenticatedUid ? userMemoriesCache.length > 0 ? userMemoriesCache : await getUserMemories(authenticatedUid) : userMemoriesCache;
         const currentInstruction = BASE_ZOYA_SYSTEM_INSTRUCTION + getPersonalityInstruction(userPersonalityMode) + timeContext + getMemoryContextPromptForUser(userMemories) + antiRepeatHint;
         const contents = [
           ...conversationHistory.slice(-12),
@@ -1239,20 +1280,22 @@ Your immediately preceding spoken response was: "${lastSpokenModelReply}". Do NO
                   spokenReply = `Got it, I'll keep that in mind.`;
                 }
               } else {
-                spokenReply = "Please sign in with Google so I can save that to your personal memories.";
+                const existingLocal = userMemoriesCache.some((m) => m.content.toLowerCase() === fact.toLowerCase());
+                if (!existingLocal) {
+                  userMemoriesCache.push({ id: `local_${Date.now()}`, content: fact });
+                }
+                if (!spokenReply) {
+                  spokenReply = `Got it, saved that on your device.`;
+                }
               }
             } else if (fc.name === "getMemories") {
-              if (authenticatedUid) {
-                const currentMems = await getUserMemories(authenticatedUid);
-                if (!spokenReply) {
-                  if (currentMems.length > 0) {
-                    spokenReply = `Here's what I know about you so far: ${currentMems.slice(0, 5).map((m) => m.content).join(". ")}.`;
-                  } else {
-                    spokenReply = `You haven't asked me to remember anything specific yet. Tell me whenever you want me to keep something in mind.`;
-                  }
+              const currentMems = authenticatedUid ? await getUserMemories(authenticatedUid) : userMemoriesCache;
+              if (!spokenReply) {
+                if (currentMems.length > 0) {
+                  spokenReply = `Here's what I remember: ${currentMems.slice(0, 5).map((m) => m.content).join(". ")}.`;
+                } else {
+                  spokenReply = `You haven't asked me to remember anything yet. Tell me whenever you want me to keep something in mind.`;
                 }
-              } else {
-                spokenReply = "Please sign in with Google so I can access your personal memories.";
               }
             } else if (fc.name === "openWebsite" && fc.args?.url) {
               if (!spokenReply) {
@@ -1268,14 +1311,12 @@ Your immediately preceding spoken response was: "${lastSpokenModelReply}". Do NO
                   title: String(fc.args.title).trim(),
                   datetime: fc.args.time ? String(fc.args.time) : new Date(Date.now() + 36e5).toISOString(),
                   repeat: "none",
-                  note: "Created via Zoya voice",
+                  note: "Created via NEC voice",
                   completed: false
                 });
-                if (!spokenReply) {
-                  spokenReply = `Done. I've set a reminder for ${fc.args.title} at ${fc.args.time || "that time"}.`;
-                }
-              } else {
-                spokenReply = "Please sign in with Google so I can set reminders on your personal account.";
+              }
+              if (!spokenReply) {
+                spokenReply = `Done. I've set a reminder for ${fc.args.title} at ${fc.args.time || "that time"}.`;
               }
             } else if (fc.name === "getBatteryStatus" || fc.name === "getDeviceInfo") {
               if (!spokenReply) {
@@ -1377,7 +1418,7 @@ Your immediately preceding spoken response was: "${lastSpokenModelReply}". Do NO
 Rules:
 1. Never invent, guess, or hallucinate words that are not clearly spoken in the audio.
 2. If the audio contains only background noise, static, breathing, coughs, clicks, or silence -> return {"silent": true, "unclear": false, "userTranscript": ""}
-3. If the audio is an echo of Zoya's own voice (last spoken message: "${lastSpokenModelReply}") -> return {"silent": true, "unclear": false, "userTranscript": ""}
+3. If the audio is an echo of NEC's own voice (last spoken message: "${lastSpokenModelReply}") -> return {"silent": true, "unclear": false, "userTranscript": ""}
 4. If a person spoke, but the words are too mumbled, cut off, or unintelligible to be sure what they said -> return {"silent": false, "unclear": true, "userTranscript": ""}
 5. Otherwise, return {"silent": false, "unclear": false, "userTranscript": "exact transcription of what the user said in English, Hinglish, or Hindi"}
 Respond in strict JSON format only.`;
@@ -1392,7 +1433,7 @@ Respond in strict JSON format only.`;
               ]
             }
           ],
-          "You are an exact, zero-hallucination speech transcription engine for Zoya AI.",
+          "You are an exact, zero-hallucination speech transcription engine for NEC.",
           false,
           "application/json"
         );
@@ -1495,6 +1536,12 @@ Respond in strict JSON format only.`;
           }
           return;
         }
+        if (msg.type === "PING") {
+          if (clientWs.readyState === import_ws.WebSocket.OPEN) {
+            clientWs.send(JSON.stringify({ type: "PONG" }));
+          }
+          return;
+        }
         if (msg.type === "SYNC_MEMORIES" && Array.isArray(msg.memories)) {
           if (authenticatedUid) {
             const existing = await getUserMemories(authenticatedUid);
@@ -1504,6 +1551,13 @@ Respond in strict JSON format only.`;
               }
             }
             userMemoriesCache = await getUserMemories(authenticatedUid);
+          } else {
+            userMemoriesCache = msg.memories.filter((m) => typeof m === "string" && m.trim().length > 0).slice(0, 40).map((m, idx) => ({
+              id: `local_${idx}`,
+              content: m.trim(),
+              category: "general",
+              timestamp: Date.now()
+            }));
           }
           return;
         }

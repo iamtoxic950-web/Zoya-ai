@@ -64,7 +64,7 @@ class FunctionDispatcher(private val context: Context) {
                 result.put("success", deviceManager.writeClipboard(text))
             }
             else -> {
-                throw Exception("Function '$name' not recognized by Zoya Android dispatcher")
+                throw Exception("Function '$name' not recognized by NEC Android dispatcher")
             }
         }
         return result

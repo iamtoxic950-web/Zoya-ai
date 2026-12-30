@@ -75,27 +75,27 @@ export function ChatHistoryView({
   });
 
   return (
-    <div className="fixed inset-0 z-40 bg-[#00040b] text-cyan-100 flex flex-col font-mono select-none overflow-hidden">
+    <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-md text-white flex flex-col font-sans select-none overflow-hidden">
       {/* Background Ambient Gradient */}
       <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_rgba(0,180,216,0.1)_0%,_transparent_70%)]" />
 
       {/* Header */}
-      <header className="relative z-10 px-4 py-3 sm:px-6 sm:py-3.5 border-b border-cyan-500/20 bg-[#010814]/80 backdrop-blur-md flex items-center justify-between">
+      <header className="relative z-10 px-4 py-3 sm:px-6 sm:py-3.5 border-b border-white/[0.11] bg-white/[0.03] backdrop-blur-2xl backdrop-blur-md flex items-center justify-between">
         <div className="flex items-center gap-3">
           <button
             onClick={onBackToVoice}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-cyan-500/30 bg-cyan-950/30 text-cyan-300 hover:text-cyan-100 hover:border-cyan-400 transition-colors cursor-pointer text-[10px] tracking-widest uppercase"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 transition-colors cursor-pointer text-[10px] tracking-widest uppercase"
             title="Return to Voice Interface"
           >
-            <Radio className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
+            <Radio className="w-3.5 h-3.5 text-white/80" />
             <span>Voice Core</span>
           </button>
 
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold tracking-wider text-cyan-200">
+            <span className="text-[11px] font-bold tracking-wider text-white/90">
               Session Archives
             </span>
-            <span className="text-[8px] px-2 py-0.5 rounded-full border border-cyan-500/30 text-cyan-400/80 bg-cyan-950/20">
+            <span className="text-[8px] px-2 py-0.5 rounded-full border border-white/[0.15] text-white/62 bg-white/[0.05]">
               {conversations.length} Logs
             </span>
           </div>
@@ -104,7 +104,7 @@ export function ChatHistoryView({
         <div className="flex items-center gap-2">
           <button
             onClick={onNewChat}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-cyan-500/30 bg-cyan-950/30 text-cyan-300 hover:text-cyan-100 hover:border-cyan-400 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
+            className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
             title="Start New Chat"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -113,7 +113,7 @@ export function ChatHistoryView({
 
           <button
             onClick={onOpenMenu}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-cyan-500/30 bg-cyan-950/30 text-cyan-300 hover:text-cyan-100 hover:border-cyan-400 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
             title="Open Menu"
           >
             <Menu className="w-3.5 h-3.5" />
@@ -127,13 +127,13 @@ export function ChatHistoryView({
         {/* Search Bar & Stats */}
         <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
           <div className="relative w-full sm:max-w-md">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-cyan-500/60" />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/42" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search session archives..."
-              className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#00101f]/70 border border-cyan-500/25 focus:border-cyan-400 text-xs text-cyan-100 placeholder:text-cyan-600/60 font-sans focus:outline-none transition-colors"
+              className="w-full pl-10 pr-4 py-2 rounded-xl bg-white/[0.045] backdrop-blur-xl border border-white/[0.12] focus:border-white/50 text-xs text-white placeholder:text-white/45/60 font-sans focus:outline-none transition-colors"
             />
           </div>
 
@@ -181,19 +181,19 @@ export function ChatHistoryView({
 
         {/* Empty State */}
         {filtered.length === 0 && (
-          <div className="h-64 flex flex-col items-center justify-center text-center p-6 border border-cyan-500/15 rounded-2xl bg-[#000d1a]/40">
-            <History className="w-10 h-10 text-cyan-600/50 mb-3" />
-            <h3 className="text-sm font-bold tracking-widest text-cyan-300 uppercase mb-1">
+          <div className="h-64 flex flex-col items-center justify-center text-center p-6 border border-white/[0.09] rounded-2xl bg-white/[0.04]">
+            <History className="w-10 h-10 text-white/35 mb-3" />
+            <h3 className="text-sm font-bold tracking-widest text-white/80 uppercase mb-1">
               {searchQuery ? 'No Matching Archives Found' : 'No Stored Conversations'}
             </h3>
-            <p className="text-xs text-cyan-500/70 max-w-sm mb-4">
+            <p className="text-xs text-white/48 max-w-sm mb-4">
               {searchQuery
                 ? 'Try adjusting your search keywords.'
                 : 'Conversations across voice and text modes will automatically be stored here.'}
             </p>
             <button
               onClick={onNewChat}
-              className="px-4 py-2 rounded-xl border border-cyan-400/50 bg-cyan-950/40 text-cyan-200 hover:text-cyan-100 hover:border-cyan-300 text-xs tracking-wider uppercase flex items-center gap-2 cursor-pointer"
+              className="px-4 py-2 rounded-xl border border-white/[0.24] bg-white/[0.05] text-white/90 hover:text-white hover:border-white/40 text-xs tracking-wider uppercase flex items-center gap-2 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Start New Conversation</span>
@@ -222,16 +222,16 @@ export function ChatHistoryView({
                 onClick={() => handleOpenConversation(conv.id)}
                 className={`p-4 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-4 group ${
                   isActive
-                    ? 'border-cyan-400 bg-cyan-950/40 shadow-[0_0_20px_rgba(0,229,255,0.12)]'
-                    : 'border-cyan-500/20 bg-[#00101f]/60 hover:border-cyan-400/40 hover:bg-[#001426]/70'
+                    ? 'border-white/50 bg-white/[0.05] shadow-[0_0_20px_rgba(255,255,255,0.09)]'
+                    : 'border-white/[0.11] bg-white/[0.045] backdrop-blur-xl hover:border-white/[0.2] hover:bg-white/[0.045] backdrop-blur-xl'
                 }`}
               >
                 <div className="flex items-start gap-3.5 min-w-0 flex-1">
                   <div
                     className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
                       isActive
-                        ? 'border-cyan-400 bg-cyan-900/40 text-cyan-200'
-                        : 'border-cyan-500/25 bg-cyan-950/30 text-cyan-400'
+                        ? 'border-white/50 bg-white/[0.14] text-white/90'
+                        : 'border-white/[0.12] bg-white/[0.05] text-white/72'
                     }`}
                   >
                     <MessageSquare className="w-4 h-4" />
@@ -239,23 +239,23 @@ export function ChatHistoryView({
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <h4 className="text-xs sm:text-sm font-bold tracking-wide text-cyan-100 truncate">
+                      <h4 className="text-xs sm:text-sm font-bold tracking-wide text-white truncate">
                         {conv.title}
                       </h4>
                       {isActive && (
-                        <span className="text-[8px] px-1.5 py-0.5 rounded border border-cyan-400/50 bg-cyan-900/60 text-cyan-200 uppercase tracking-widest">
+                        <span className="text-[8px] px-1.5 py-0.5 rounded border border-white/[0.24] bg-white/[0.14] text-white/90 uppercase tracking-widest">
                           Active
                         </span>
                       )}
                     </div>
 
-                    <p className="text-[11px] text-cyan-400/60 font-sans truncate mt-0.5">
+                    <p className="text-[11px] text-white/45 font-sans truncate mt-0.5">
                       {lastMessage
-                        ? `${lastMessage.sender === 'user' ? 'You: ' : 'Zoya: '}${lastMessage.text}`
+                        ? `${lastMessage.sender === 'user' ? 'You: ' : 'NEC: '}${lastMessage.text}`
                         : 'Empty conversation session'}
                     </p>
 
-                    <div className="flex items-center gap-3 mt-1.5 text-[9px] text-cyan-500/60">
+                    <div className="flex items-center gap-3 mt-1.5 text-[9px] text-white/42">
                       <span className="flex items-center gap-1">
                         <Clock className="w-2.5 h-2.5" />
                         {dateStr} at {timeStr}
@@ -296,14 +296,14 @@ export function ChatHistoryView({
                         e.stopPropagation();
                         setConfirmDeleteId(conv.id);
                       }}
-                      className="p-2 rounded-lg text-cyan-600 hover:text-red-400 hover:bg-red-950/30 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                      className="p-2 rounded-lg text-white/45 hover:text-red-400 hover:bg-red-950/30 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
                       title="Delete Session"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   )}
 
-                  <ChevronRight className="w-4 h-4 text-cyan-500/40 group-hover:text-cyan-300 group-hover:translate-x-0.5 transition-all" />
+                  <ChevronRight className="w-4 h-4 text-white/30 group-hover:text-white/80 group-hover:translate-x-0.5 transition-all" />
                 </div>
               </motion.div>
             );

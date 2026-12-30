@@ -1,17 +1,6 @@
-import {
-  collection,
-  doc,
-  getDocs,
-  setDoc,
-  deleteDoc,
-  query,
-  orderBy,
-  limit,
-  writeBatch
-} from 'firebase/firestore';
 import { ReminderItem, ReminderRepeat } from '../types';
 import { getAudioContext } from '../utils/sfx';
-import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
+import { scheduleNativeBackupSync } from './LocalDeviceStorage';
 
 const REMINDERS_STORAGE_KEY = 'zoya_reminders_v2';
 
@@ -22,8 +11,7 @@ class ReminderService {
   private reminders: ReminderItem[] = [];
   private listeners: Set<ReminderListener> = new Set();
   private dueListeners: Set<DueReminderListener> = new Set();
-  private checkInterval: any = null;
-  private isSyncing = false;
+  private checkInterval: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
     this.loadFromStorage();
@@ -55,7 +43,10 @@ class ReminderService {
     try {
       const raw = localStorage.getItem(REMINDERS_STORAGE_KEY);
       if (raw) {
-        this.reminders = JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          this.reminders = parsed;
+        }
       }
     } catch (e) {
       console.warn('[ReminderService] Storage load error:', e);
@@ -67,54 +58,21 @@ class ReminderService {
     try {
       this.reminders = items;
       localStorage.setItem(REMINDERS_STORAGE_KEY, JSON.stringify(items));
+      scheduleNativeBackupSync();
       this.notify();
     } catch (e) {
       console.warn('[ReminderService] Storage save error:', e);
     }
   }
 
-  /**
-   * Syncs reminders from Cloud Firestore for authenticated user.
-   */
   public async syncWithServer(): Promise<ReminderItem[]> {
-    const user = auth.currentUser;
-    if (!user) {
-      return this.loadFromStorage();
-    }
+    return [...this.loadFromStorage()];
+  }
 
-    if (this.isSyncing) return this.reminders;
-    this.isSyncing = true;
-
-    const path = `users/${user.uid}/reminders`;
-    try {
-      const colRef = collection(db, 'users', user.uid, 'reminders');
-      const q = query(colRef, orderBy('createdAt', 'desc'), limit(50));
-      const snap = await getDocs(q);
-
-      const firestoreReminders: ReminderItem[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          title: data.title || '',
-          datetime: data.scheduledAt || data.datetime || new Date().toISOString(),
-          repeat: data.repeatRule || data.repeat || 'none',
-          note: data.note || undefined,
-          completed: Boolean(data.completed),
-          createdAt: data.createdAt || Date.now()
-        };
-      }).sort((a, b) => new Date(a.datetime).getTime() - new Date(b.datetime).getTime());
-
-      if (firestoreReminders.length > 0) {
-        this.saveToStorage(firestoreReminders);
-        this.isSyncing = false;
-        return firestoreReminders;
-      }
-    } catch (e) {
-      console.warn('[ReminderService] Firestore sync error, using local storage:', e);
-    }
-
-    this.isSyncing = false;
-    return this.reminders;
+  public reloadFromStorage(): ReminderItem[] {
+    const loaded = this.loadFromStorage();
+    this.notify();
+    return [...loaded];
   }
 
   public async createReminder(data: {
@@ -126,8 +84,7 @@ class ReminderService {
     const title = data.title.trim();
     if (!title) throw new Error('Reminder title is required');
 
-    const user = auth.currentUser;
-    const reminderId = `rem_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+    const reminderId = `rem_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 
     const newReminder: ReminderItem = {
       id: reminderId,
@@ -145,30 +102,13 @@ class ReminderService {
     );
     this.saveToStorage(updated);
 
-    if (user) {
-      const path = `users/${user.uid}/reminders/${reminderId}`;
-      try {
-        const docRef = doc(db, 'users', user.uid, 'reminders', reminderId);
-        await setDoc(docRef, {
-          id: reminderId,
-          uid: user.uid,
-          title,
-          scheduledAt: data.datetime,
-          repeatRule: newReminder.repeat,
-          note: newReminder.note || '',
-          completed: false,
-          createdAt: newReminder.createdAt,
-          updatedAt: Date.now()
-        });
-      } catch (e) {
-        handleFirestoreError(e, OperationType.CREATE, path);
-      }
-    }
-
     return newReminder;
   }
 
-  public async updateReminder(id: string, updates: Partial<ReminderItem>): Promise<ReminderItem> {
+  public async updateReminder(
+    id: string,
+    updates: Partial<ReminderItem>
+  ): Promise<ReminderItem> {
     const current = this.loadFromStorage();
     const idx = current.findIndex((r) => r.id === id);
     if (idx === -1) throw new Error('Reminder not found');
@@ -182,28 +122,6 @@ class ReminderService {
     current[idx] = updatedItem;
     current.sort((a, b) => new Date(a.datetime).getTime() - new Date(b.datetime).getTime());
     this.saveToStorage([...current]);
-
-    const user = auth.currentUser;
-    if (user) {
-      const path = `users/${user.uid}/reminders/${id}`;
-      try {
-        const docRef = doc(db, 'users', user.uid, 'reminders', id);
-        await setDoc(
-          docRef,
-          {
-            title: updatedItem.title,
-            scheduledAt: updatedItem.datetime,
-            repeatRule: updatedItem.repeat,
-            note: updatedItem.note || '',
-            completed: updatedItem.completed,
-            updatedAt: Date.now()
-          },
-          { merge: true }
-        );
-      } catch (e) {
-        handleFirestoreError(e, OperationType.UPDATE, path);
-      }
-    }
 
     return updatedItem;
   }
@@ -220,17 +138,6 @@ class ReminderService {
     const current = this.loadFromStorage();
     const filtered = current.filter((r) => r.id !== id);
     this.saveToStorage(filtered);
-
-    const user = auth.currentUser;
-    if (user) {
-      const path = `users/${user.uid}/reminders/${id}`;
-      try {
-        const docRef = doc(db, 'users', user.uid, 'reminders', id);
-        await deleteDoc(docRef);
-      } catch (e) {
-        handleFirestoreError(e, OperationType.DELETE, path);
-      }
-    }
   }
 
   public getAllReminders(): ReminderItem[] {
@@ -256,21 +163,18 @@ class ReminderService {
       if (item.completed) continue;
 
       const dueTime = new Date(item.datetime).getTime();
-      // If due within the last 15 minutes and hasn't been notified in the last 10 minutes
       if (now >= dueTime && now - dueTime < 15 * 60 * 1000) {
         if (!item.lastNotifiedAt || now - item.lastNotifiedAt > 10 * 60 * 1000) {
           item.lastNotifiedAt = now;
           dueItems.push(item);
           stateChanged = true;
 
-          // Play subtle notification tone
           this.playReminderChime();
 
-          // Trigger in-app listeners
           for (const listener of this.dueListeners) {
             try {
               listener(item);
-            } catch (e) {}
+            } catch {}
           }
         }
       }
@@ -291,8 +195,8 @@ class ReminderService {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, now); // D5
-      osc.frequency.exponentialRampToValueAtTime(880, now + 0.15); // A5
+      osc.frequency.setValueAtTime(587.33, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.15);
       gain.gain.setValueAtTime(0.001, now);
       gain.gain.linearRampToValueAtTime(0.18, now + 0.04);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
@@ -300,7 +204,7 @@ class ReminderService {
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.46);
-    } catch (e) {}
+    } catch {}
   }
 }
 

@@ -94,27 +94,27 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
   const currentList = activeTab === 'upcoming' ? upcomingList : completedList;
 
   return (
-    <div className="fixed inset-0 z-40 bg-[#00040b] text-cyan-100 flex flex-col font-mono select-none overflow-hidden">
+    <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-md text-white flex flex-col font-sans select-none overflow-hidden">
       {/* Subtle background glow */}
       <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_rgba(0,180,216,0.1)_0%,_transparent_70%)]" />
 
       {/* Header */}
-      <header className="relative z-10 px-4 py-3 sm:px-6 sm:py-3.5 border-b border-cyan-500/20 bg-[#010814]/80 backdrop-blur-md flex items-center justify-between">
+      <header className="relative z-10 px-4 py-3 sm:px-6 sm:py-3.5 border-b border-white/[0.11] bg-white/[0.03] backdrop-blur-2xl backdrop-blur-md flex items-center justify-between">
         <div className="flex items-center gap-3">
           <button
             onClick={onBackToVoice}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-cyan-500/30 bg-cyan-950/30 text-cyan-300 hover:text-cyan-100 hover:border-cyan-400 transition-colors cursor-pointer text-[10px] tracking-widest uppercase"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 transition-colors cursor-pointer text-[10px] tracking-widest uppercase"
             title="Return to Voice Interface"
           >
-            <Radio className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
+            <Radio className="w-3.5 h-3.5 text-white/80" />
             <span>Voice Core</span>
           </button>
 
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold tracking-wider text-cyan-200">
+            <span className="text-[11px] font-bold tracking-wider text-white/90">
               Temporal Reminders
             </span>
-            <span className="text-[8px] px-2 py-0.5 rounded-full border border-cyan-500/30 text-cyan-400/80 bg-cyan-950/20">
+            <span className="text-[8px] px-2 py-0.5 rounded-full border border-white/[0.15] text-white/62 bg-white/[0.05]">
               {upcomingList.length} Active
             </span>
           </div>
@@ -123,7 +123,7 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
         <div className="flex items-center gap-2">
           <button
             onClick={() => setIsAdding(true)}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-cyan-500/30 bg-cyan-950/30 text-cyan-300 hover:text-cyan-100 hover:border-cyan-400 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
+            className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
             title="Create Reminder"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -132,7 +132,7 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
 
           <button
             onClick={onOpenMenu}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-cyan-500/30 bg-cyan-950/30 text-cyan-300 hover:text-cyan-100 hover:border-cyan-400 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
             title="Open Menu"
           >
             <Menu className="w-3.5 h-3.5" />
@@ -151,17 +151,17 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
               onSubmit={handleCreateReminder}
-              className="p-4 sm:p-5 rounded-2xl border border-cyan-400/40 bg-[#001224]/90 shadow-[0_0_25px_rgba(0,229,255,0.15)] space-y-4"
+              className="p-4 sm:p-5 rounded-2xl border border-white/[0.2] bg-white/[0.045] backdrop-blur-xl shadow-[0_0_25px_rgba(255,255,255,0.09)] space-y-4"
             >
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold tracking-widest text-cyan-300 uppercase flex items-center gap-1.5">
-                  <Bell className="w-3.5 h-3.5 text-cyan-400" />
+                <span className="text-[10px] font-bold tracking-widest text-white/80 uppercase flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5 text-white/72" />
                   Schedule New Reminder
                 </span>
                 <button
                   type="button"
                   onClick={() => setIsAdding(false)}
-                  className="text-cyan-500 hover:text-cyan-200 cursor-pointer p-1"
+                  className="text-white/52 hover:text-white/90 cursor-pointer p-1"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -178,31 +178,31 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="What should Zoya remind you about? (e.g. Daily standup meeting)"
-                className="w-full bg-[#000814]/90 border border-cyan-500/30 focus:border-cyan-400 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-cyan-100 placeholder:text-cyan-600/60 font-sans focus:outline-none transition-all"
+                placeholder="What should NEC remind you about? (e.g. Daily standup meeting)"
+                className="w-full bg-white/[0.04] border border-white/[0.15] focus:border-white/50 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder:text-white/45/60 font-sans focus:outline-none transition-all"
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[9px] text-cyan-500 uppercase tracking-widest mb-1">
+                  <label className="block text-[9px] text-white/52 uppercase tracking-widest mb-1">
                     Date & Time:
                   </label>
                   <input
                     type="datetime-local"
                     value={datetime}
                     onChange={(e) => setDatetime(e.target.value)}
-                    className="w-full bg-[#000814] border border-cyan-500/30 rounded-xl px-3 py-2 text-xs text-cyan-200 font-mono focus:outline-none focus:border-cyan-400"
+                    className="w-full bg-white/[0.04] border border-white/[0.15] rounded-xl px-3 py-2 text-xs text-white/90 font-mono focus:outline-none focus:border-white/50"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[9px] text-cyan-500 uppercase tracking-widest mb-1">
+                  <label className="block text-[9px] text-white/52 uppercase tracking-widest mb-1">
                     Repeat Schedule:
                   </label>
                   <select
                     value={repeat}
                     onChange={(e) => setRepeat(e.target.value as ReminderRepeat)}
-                    className="w-full bg-[#000814] border border-cyan-500/30 rounded-xl px-3 py-2 text-xs text-cyan-200 font-mono focus:outline-none focus:border-cyan-400"
+                    className="w-full bg-white/[0.04] border border-white/[0.15] rounded-xl px-3 py-2 text-xs text-white/90 font-mono focus:outline-none focus:border-white/50"
                   >
                     <option value="none">Does not repeat</option>
                     <option value="daily">Daily</option>
@@ -213,7 +213,7 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
               </div>
 
               <div>
-                <label className="block text-[9px] text-cyan-500 uppercase tracking-widest mb-1">
+                <label className="block text-[9px] text-white/52 uppercase tracking-widest mb-1">
                   Optional Note / Context:
                 </label>
                 <input
@@ -221,7 +221,7 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Optional details or instructions..."
-                  className="w-full bg-[#000814]/90 border border-cyan-500/30 focus:border-cyan-400 rounded-xl px-4 py-2 text-xs text-cyan-100 placeholder:text-cyan-600/60 font-sans focus:outline-none"
+                  className="w-full bg-white/[0.04] border border-white/[0.15] focus:border-white/50 rounded-xl px-4 py-2 text-xs text-white placeholder:text-white/45/60 font-sans focus:outline-none"
                 />
               </div>
 
@@ -229,13 +229,13 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                 <button
                   type="button"
                   onClick={() => setIsAdding(false)}
-                  className="px-3.5 py-1.5 rounded-xl border border-cyan-500/30 text-cyan-400 text-xs hover:text-cyan-200 cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-xl border border-white/[0.15] text-white/72 text-xs hover:text-white/90 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-xl bg-cyan-950/90 border border-cyan-400/60 hover:bg-cyan-900 text-cyan-100 text-xs font-bold tracking-wider uppercase cursor-pointer shadow-[0_0_12px_rgba(0,229,255,0.2)]"
+                  className="px-4 py-1.5 rounded-xl bg-white/[0.1] border border-white/[0.28] hover:bg-white/[0.14] text-white text-xs font-bold tracking-wider uppercase cursor-pointer shadow-[0_0_12px_rgba(0,229,255,0.2)]"
                 >
                   Save Reminder
                 </button>
@@ -245,14 +245,14 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
         </AnimatePresence>
 
         {/* Tabs: Upcoming vs Completed */}
-        <div className="flex items-center justify-between border-b border-cyan-500/20 pb-3">
+        <div className="flex items-center justify-between border-b border-white/[0.11] pb-3">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setActiveTab('upcoming')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-all cursor-pointer border ${
                 activeTab === 'upcoming'
-                  ? 'border-cyan-400 bg-cyan-950/50 text-cyan-100 shadow-[0_0_12px_rgba(0,229,255,0.2)]'
-                  : 'border-transparent text-cyan-500 hover:text-cyan-300'
+                  ? 'border-white/50 bg-white/[0.05] text-white shadow-[0_0_12px_rgba(0,229,255,0.2)]'
+                  : 'border-transparent text-white/52 hover:text-white/80'
               }`}
             >
               Upcoming ({upcomingList.length})
@@ -261,8 +261,8 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
               onClick={() => setActiveTab('completed')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold tracking-wider uppercase transition-all cursor-pointer border ${
                 activeTab === 'completed'
-                  ? 'border-cyan-400 bg-cyan-950/50 text-cyan-100 shadow-[0_0_12px_rgba(0,229,255,0.2)]'
-                  : 'border-transparent text-cyan-500 hover:text-cyan-300'
+                  ? 'border-white/50 bg-white/[0.05] text-white shadow-[0_0_12px_rgba(0,229,255,0.2)]'
+                  : 'border-transparent text-white/52 hover:text-white/80'
               }`}
             >
               Completed ({completedList.length})
@@ -281,20 +281,20 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
 
         {/* Empty State */}
         {currentList.length === 0 && (
-          <div className="h-48 flex flex-col items-center justify-center text-center p-6 border border-cyan-500/15 rounded-2xl bg-[#000d1a]/40">
-            <Bell className="w-8 h-8 text-cyan-600/50 mb-2" />
-            <h3 className="text-xs font-bold tracking-widest text-cyan-300 uppercase mb-1">
+          <div className="h-48 flex flex-col items-center justify-center text-center p-6 border border-white/[0.09] rounded-2xl bg-white/[0.04]">
+            <Bell className="w-8 h-8 text-white/35 mb-2" />
+            <h3 className="text-xs font-bold tracking-widest text-white/80 uppercase mb-1">
               {activeTab === 'upcoming' ? 'No Upcoming Reminders' : 'No Completed Reminders'}
             </h3>
-            <p className="text-[11px] text-cyan-500/70 max-w-sm mb-3">
+            <p className="text-[11px] text-white/48 max-w-sm mb-3">
               {activeTab === 'upcoming'
-                ? 'Create a reminder to get audio and visual alerts from Zoya when it is time.'
+                ? 'Create a reminder to get audio and visual alerts from NEC when it is time.'
                 : 'Finished reminders will be archived here.'}
             </p>
             {activeTab === 'upcoming' && (
               <button
                 onClick={() => setIsAdding(true)}
-                className="px-3.5 py-1.5 rounded-xl border border-cyan-400/50 bg-cyan-950/40 text-cyan-200 hover:text-cyan-100 text-[10px] tracking-wider uppercase flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-1.5 rounded-xl border border-white/[0.24] bg-white/[0.05] text-white/90 hover:text-white text-[10px] tracking-wider uppercase flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-3 h-3" />
                 <span>Create Reminder</span>
@@ -315,30 +315,30 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                 layout
                 className={`p-4 rounded-xl border transition-all flex items-start justify-between gap-3 group ${
                   item.completed
-                    ? 'border-cyan-500/10 bg-[#000b14]/50 opacity-60'
+                    ? 'border-white/[0.08] bg-white/[0.04] opacity-60'
                     : isOverdue
                     ? 'border-amber-500/40 bg-amber-950/15'
-                    : 'border-cyan-500/20 bg-[#00101f]/60 hover:border-cyan-400/40'
+                    : 'border-white/[0.11] bg-white/[0.045] backdrop-blur-xl hover:border-white/[0.2]'
                 }`}
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
                   <button
                     onClick={() => handleToggleComplete(item.id)}
-                    className="mt-0.5 text-cyan-400 hover:text-cyan-200 transition-colors cursor-pointer shrink-0"
+                    className="mt-0.5 text-white/72 hover:text-white/90 transition-colors cursor-pointer shrink-0"
                     title={item.completed ? 'Mark Incomplete' : 'Mark Completed'}
                   >
                     {item.completed ? (
                       <CheckCircle2 className="w-5 h-5 text-emerald-400" />
                     ) : (
-                      <Circle className="w-5 h-5 hover:text-cyan-300" />
+                      <Circle className="w-5 h-5 hover:text-white/80" />
                     )}
                   </button>
 
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-2">
                       <h4
-                        className={`text-xs sm:text-sm font-sans font-medium text-cyan-100 ${
-                          item.completed ? 'line-through text-cyan-500/70' : ''
+                        className={`text-xs sm:text-sm font-sans font-medium text-white ${
+                          item.completed ? 'line-through text-white/48' : ''
                         }`}
                       >
                         {item.title}
@@ -351,13 +351,13 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                     </div>
 
                     {item.note && (
-                      <p className="text-[11px] text-cyan-400/70 font-sans flex items-center gap-1.5">
-                        <FileText className="w-3 h-3 text-cyan-500" />
+                      <p className="text-[11px] text-white/55 font-sans flex items-center gap-1.5">
+                        <FileText className="w-3 h-3 text-white/52" />
                         {item.note}
                       </p>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-3 text-[9px] text-cyan-500/70 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-3 text-[9px] text-white/48 pt-0.5">
                       <span className="flex items-center gap-1">
                         <Calendar className="w-2.5 h-2.5" />
                         {dateObj.toLocaleDateString([], { month: 'short', day: 'numeric' })}
@@ -367,7 +367,7 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                         {dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
                       {item.repeat !== 'none' && (
-                        <span className="flex items-center gap-1 text-cyan-400 capitalize">
+                        <span className="flex items-center gap-1 text-white/72 capitalize">
                           <Repeat className="w-2.5 h-2.5" />
                           {item.repeat}
                         </span>
@@ -379,7 +379,7 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                 <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
                   <button
                     onClick={() => handleDelete(item.id)}
-                    className="p-1.5 rounded-lg text-cyan-600 hover:text-red-400 hover:bg-red-950/30 cursor-pointer transition-colors"
+                    className="p-1.5 rounded-lg text-white/45 hover:text-red-400 hover:bg-red-950/30 cursor-pointer transition-colors"
                     title="Delete Reminder"
                   >
                     <Trash2 className="w-4 h-4" />

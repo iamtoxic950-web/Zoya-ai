@@ -9,22 +9,22 @@ interface SpeechSubtitleHUDProps {
 function getSubtitleForState(state: AssistantState): string | null {
   switch (state) {
     case 'LISTENING':
-      return 'LISTENING // AWAITING AUDIO STREAM...';
+      return 'Listening...';
     case 'THINKING':
-      return 'NEURAL PROCESSING // ANALYZING INTENT...';
+      return 'Thinking...';
     case 'SPEAKING':
-      return 'ZOYA VOCAL MATRIX ACTIVE';
+      return 'Speaking';
     case 'INTERRUPTED':
-      return 'VOICE INTERRUPTED // LISTENING FOR NEW INPUT...';
+      return 'Listening...';
     case 'IDLE':
-      return 'READY // AWAITING VOICE INPUT...';
+      return 'Ready';
     case 'CONNECTING':
-      return null;
+      return 'Connecting...';
     case 'ERROR':
-      return 'DIAGNOSTIC ALERT // CONNECTION INTERRUPTED';
+      return 'Connection interrupted';
     case 'DISCONNECTED':
     default:
-      return 'STANDBY // TAP TO COMMENCE VOICE SESSION';
+      return 'Tap NEC to activate';
   }
 }
 
@@ -32,33 +32,27 @@ export function SpeechSubtitleHUD({ state }: SpeechSubtitleHUDProps) {
   const subtitle = getSubtitleForState(state);
 
   return (
-    <div className="flex flex-col items-center pointer-events-none font-mono">
+    <div className="flex flex-col items-center pointer-events-none font-sans">
       <AnimatePresence mode="wait">
         {subtitle && (
           <motion.div
             key={state}
-            initial={{ opacity: 0, y: 6, filter: 'blur(4px)' }}
-            animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-            exit={{ opacity: 0, y: -6, filter: 'blur(4px)' }}
-            transition={{ duration: 0.3 }}
-            className="relative px-4 py-1.5 rounded-full border border-cyan-400/30 bg-[#001018]/70 backdrop-blur-sm flex items-center gap-2.5 shadow-[0_0_15px_rgba(0,229,255,0.15)]"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.25 }}
+            className="px-4 py-1.5 rounded-full liquid-glass-pill flex items-center gap-2"
           >
-            {/* Status Indicator Pip */}
             <span
-              className={`w-2 h-2 rounded-full ${
-                state === 'SPEAKING'
-                  ? 'bg-white animate-ping shadow-[0_0_8px_#ffffff]'
-                  : state === 'LISTENING'
-                  ? 'bg-amber-400 animate-pulse shadow-[0_0_8px_#ffd54f]'
-                  : state === 'THINKING'
-                  ? 'bg-purple-400 animate-bounce shadow-[0_0_8px_#c084fc]'
+              className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                state === 'SPEAKING' || state === 'LISTENING' || state === 'THINKING'
+                  ? 'bg-white'
                   : state === 'ERROR'
-                  ? 'bg-red-500 animate-ping'
-                  : 'bg-cyan-700'
+                  ? 'bg-red-400'
+                  : 'bg-white/40'
               }`}
             />
-
-            <span className="text-[9px] sm:text-[11px] font-bold tracking-[0.25em] text-cyan-200 uppercase whitespace-nowrap">
+            <span className="text-[12px] tracking-wide text-white/80 whitespace-nowrap">
               {subtitle}
             </span>
           </motion.div>

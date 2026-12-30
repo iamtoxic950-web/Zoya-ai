@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import com.getcapacitor.JSObject
 import org.json.JSONObject
 
 /**
@@ -13,7 +12,7 @@ import org.json.JSONObject
  * Action: com.zoya.app.ACTION_MACRODROID_COMMAND
  * Extras:
  *   - command: String
- *   - action: String (e.g., OPEN_APP, OPEN_URL, OPEN_SETTINGS, SET_VOLUME, SET_BRIGHTNESS, PLAY_MEDIA, PAUSE_MEDIA, TOGGLE_FLASHLIGHT, CREATE_REMINDER, READ_NOTIFICATION_STATUS, GET_BATTERY_STATUS)
+ *   - action: String
  *   - target: String?
  *   - text: String?
  *   - value: String?
@@ -24,7 +23,7 @@ class MacroDroidBridge(private val context: Context) {
         const val ACTION_MACRODROID_COMMAND = "com.zoya.app.ACTION_MACRODROID_COMMAND"
         const val MACRODROID_PACKAGE_NAME = "com.arlosoft.macrodroid"
 
-        // Safe whitelist of permitted actions
+        // Safe whitelist of permitted actions (no arbitrary shell/root/hidden actions)
         val SAFE_ACTIONS = setOf(
             "OPEN_APP",
             "OPEN_URL",
@@ -40,26 +39,118 @@ class MacroDroidBridge(private val context: Context) {
         )
     }
 
-    /**
-     * Checks if MacroDroid is installed and enabled on the Android device.
-     */
-    fun isAvailable(): Boolean {
+    fun isInstalled(): Boolean {
         return try {
-            val pm: PackageManager = context.packageManager
-            pm.getPackageInfo(MACRODROID_PACKAGE_NAME, 0)
+            context.packageManager.getPackageInfo(MACRODROID_PACKAGE_NAME, 0)
             true
-        } catch (_: PackageManager.NameNotFoundException) {
-            // Also check if any receiver accepts the custom action intent
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun hasBroadcastReceiver(): Boolean {
+        return try {
             val testIntent = Intent(ACTION_MACRODROID_COMMAND)
             val receivers = context.packageManager.queryBroadcastReceivers(testIntent, 0)
             receivers.isNotEmpty()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
 
     /**
-     * Sends a structured automation broadcast intent.
+     * Checks if MacroDroid or a compatible broadcast receiver is available.
+     */
+    fun isAvailable(): Boolean {
+        return isInstalled() || hasBroadcastReceiver()
+    }
+
+    /**
+     * Detailed status for direct pairing UI in Zoya Settings.
+     */
+    fun getStatus(): JSONObject {
+        val installed = isInstalled()
+        val receiverReady = hasBroadcastReceiver()
+        return JSONObject().apply {
+            put("installed", installed)
+            put("receiverReady", receiverReady)
+            put("available", installed || receiverReady)
+            put("packageName", MACRODROID_PACKAGE_NAME)
+            put("action", ACTION_MACRODROID_COMMAND)
+        }
+    }
+
+    /**
+     * Opens MacroDroid directly for pairing, or opens its Play Store listing if not installed.
+     */
+    fun openMacroDroid(): JSONObject {
+        val result = JSONObject()
+        return try {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(MACRODROID_PACKAGE_NAME)
+            if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launchIntent)
+                result.put("success", true)
+                result.put("opened", "app")
+                result.put("message", "Opened MacroDroid app.")
+            } else {
+                val storeIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=$MACRODROID_PACKAGE_NAME")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(storeIntent)
+                result.put("success", true)
+                result.put("opened", "store")
+                result.put("message", "MacroDroid not installed — opened Play Store.")
+            }
+            result
+        } catch (e: Exception) {
+            result.put("success", false)
+            result.put("opened", "none")
+            result.put("message", "Could not open MacroDroid: ${e.message}")
+            result
+        }
+    }
+
+    /**
+     * Sends a harmless ping broadcast so the user can confirm their MacroDroid trigger receives Zoya intents.
+     */
+    fun sendTestPing(): JSONObject {
+        val result = JSONObject()
+        return try {
+            val intent = Intent(ACTION_MACRODROID_COMMAND).apply {
+                putExtra("command", "PING_TEST")
+                putExtra("action", "PING_TEST")
+                putExtra("target", "NEC")
+                putExtra("text", "NEC connected to MacroDroid")
+                putExtra("value", "ok")
+                putExtra("payload", "PING_TEST:NEC:ok:NEC connected to MacroDroid")
+                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+            }
+            context.sendBroadcast(intent)
+            result.put("success", true)
+            result.put("action", "PING_TEST")
+            result.put(
+                "message",
+                if (isAvailable()) {
+                    "Test intent sent to MacroDroid ($ACTION_MACRODROID_COMMAND)."
+                } else {
+                    "Test broadcast sent, but MacroDroid was not detected on this phone."
+                }
+            )
+            result
+        } catch (e: Exception) {
+            result.put("success", false)
+            result.put("action", "PING_TEST")
+            result.put("message", "Failed to send test intent: ${e.message}")
+            result
+        }
+    }
+
+    /**
+     * Sends a structured safe automation broadcast intent.
      * MacroDroid listens via:
      *   Trigger -> Connectivity/Intent -> Broadcast Intent Received -> Action: com.zoya.app.ACTION_MACRODROID_COMMAND
      */
@@ -86,12 +177,10 @@ class MacroDroidBridge(private val context: Context) {
                 target?.let { putExtra("target", it.trim()) }
                 value?.let { putExtra("value", it.trim()) }
                 text?.let { putExtra("text", it.trim()) }
-                // Also provide generic string extra for flexible MacroDroid trigger matching
                 putExtra("payload", "$normalizedAction:${target ?: ""}:${value ?: ""}:${text ?: ""}")
                 addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
             }
 
-            // Send explicit or standard broadcast
             context.sendBroadcast(intent)
 
             result.put("success", true)

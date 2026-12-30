@@ -1,18 +1,20 @@
-import React, { useRef, useMemo } from 'react';
-import { useFrame } from '@react-three/fiber';
+import React, { useRef, useMemo, useEffect } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { AssistantState } from '../types';
+import { PLANET_GROUP_SCALE } from '../utils/deviceTier';
 
-// Procedural 3D Simplex noise for smooth holographic displacement
-const noiseGLSL = `
+// Compact 3D Simplex noise + layered fBM for organic planetary surface & bubble waves
+const sharedNoiseGLSL = /* glsl */ `
 vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
 vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-vec4 permute(vec4 x) { return mod289(((x*34.0)+1.0)*x); }
+vec4 permute(vec4 x) { return mod289(((x * 34.0) + 1.0) * x); }
 vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
 float snoise(vec3 v) {
-  const vec2  C = vec2(1.0/6.0, 1.0/3.0);
-  const vec4  D = vec4(0.0, 0.5, 1.0, 2.0);
-  vec3 i  = floor(v + dot(v, C.yyy));
+  const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+  const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+  vec3 i = floor(v + dot(v, C.yyy));
   vec3 x0 = v - i + dot(i, C.xxx);
   vec3 g = step(x0.yzx, x0.xyz);
   vec3 l = 1.0 - g;
@@ -23,11 +25,11 @@ float snoise(vec3 v) {
   vec3 x3 = x0 - D.yyy;
   i = mod289(i);
   vec4 p = permute(permute(permute(
-             i.z + vec4(0.0, i1.z, i2.z, 1.0 ))
-           + i.y + vec4(0.0, i1.y, i2.y, 1.0 ))
-           + i.x + vec4(0.0, i1.x, i2.x, 1.0 ));
+             i.z + vec4(0.0, i1.z, i2.z, 1.0))
+           + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+           + i.x + vec4(0.0, i1.x, i2.x, 1.0));
   float n_ = 0.142857142857;
-  vec3  ns = n_ * D.wyz - D.xzx;
+  vec3 ns = n_ * D.wyz - D.xzx;
   vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
   vec4 x_ = floor(j * ns.z);
   vec4 y_ = floor(j - 7.0 * x_);
@@ -36,276 +38,544 @@ float snoise(vec3 v) {
   vec4 h = 1.0 - abs(x) - abs(y);
   vec4 b0 = vec4(x.xy, y.xy);
   vec4 b1 = vec4(x.zw, y.zw);
-  vec4 s0 = floor(b0)*2.0 + 1.0;
-  vec4 s1 = floor(b1)*2.0 + 1.0;
+  vec4 s0 = floor(b0) * 2.0 + 1.0;
+  vec4 s1 = floor(b1) * 2.0 + 1.0;
   vec4 sh = -step(h, vec4(0.0));
-  vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy;
-  vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww;
+  vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+  vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
   vec3 p0 = vec3(a0.xy, h.x);
   vec3 p1 = vec3(a0.zw, h.y);
   vec3 p2 = vec3(a1.xy, h.z);
   vec3 p3 = vec3(a1.zw, h.w);
-  vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2,p2), dot(p3,p3)));
+  vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
   p0 *= norm.x;
   p1 *= norm.y;
   p2 *= norm.z;
   p3 *= norm.w;
-  vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
+  vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
   m = m * m;
-  return 42.0 * dot(m*m, vec4(dot(p0,x0), dot(p1,x1), dot(p2,x2), dot(p3,x3)));
+  return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+}
+
+float fbm(vec3 p) {
+  float sum = 0.0;
+  float amp = 0.52;
+  float freq = 1.0;
+  for (int i = 0; i < 4; i++) {
+    sum += amp * snoise(p * freq);
+    freq *= 2.05;
+    amp *= 0.48;
+  }
+  return sum;
 }
 `;
 
-const JarvisCoreShader = {
-  uniforms: {
-    time: { value: 0 },
-    amplitude: { value: 0 },
-    colorCore: { value: new THREE.Color('#ffffff') },
-    colorMid: { value: new THREE.Color('#00e5ff') },
-    colorEdge: { value: new THREE.Color('#0284c7') },
-    modePulse: { value: 1.0 }
-  },
-  vertexShader: `
-    ${noiseGLSL}
-    varying vec2 vUv;
-    varying vec3 vNormal;
-    varying vec3 vPosition;
-    varying float vNoise;
-    uniform float time;
-    uniform float amplitude;
+// Shared displacement function evaluated in vertex shader with finite-difference normal rebuild
+const planetDisplacementGLSL = /* glsl */ `
+float getDisplacement(
+  vec3 dir,
+  float t,
+  float idleW,
+  float listenW,
+  float thinkW,
+  float speakW,
+  float pulseW,
+  float amp,
+  float bass,
+  float mid,
+  float treble
+) {
+  // 1. Calm planetary breath (Idle / Standby)
+  float idleWave = (sin(dir.y * 2.2 + t * 0.45) * 0.5 + snoise(dir * 1.3 + t * 0.14) * 0.5) * 0.014;
 
-    void main() {
-      vUv = uv;
-      vNormal = normalize(normalMatrix * normal);
-      
-      float n1 = snoise(position * 2.5 + time * 0.5);
-      float n2 = snoise(position * 5.0 - time * 0.8) * 0.5;
-      float totalNoise = n1 + n2;
-      vNoise = totalNoise;
+  // 2. Listening: gentle concentric bubble ripples radiating like soundwaves on still water
+  float listenRing1 = sin(length(dir.xy) * 6.5 - t * 3.1) * 0.5;
+  float listenRing2 = cos(dir.z * 5.0 - t * 2.2) * 0.35;
+  float listenBubble = snoise(dir * 2.1 + vec3(0.0, t * 0.55, 0.0)) * 0.65;
+  float listenWave = (listenRing1 + listenRing2 + listenBubble) * (0.042 + amp * 0.11);
 
-      float displacement = totalNoise * (0.08 + amplitude * 0.48);
-      vec3 pos = position + normal * displacement;
-      vPosition = pos;
+  // 3. Thinking: smooth rotating harmonic bubble lobes shifting mass deliberately
+  float thinkLobe1 = sin(dir.x * 2.8 + t * 1.65) * cos(dir.y * 2.6 - t * 1.25);
+  float thinkLobe2 = sin(dir.z * 3.2 + t * 1.15) * 0.65;
+  float thinkSwirl = snoise(dir * 1.75 + vec3(sin(t * 0.55) * 0.9, cos(t * 0.45) * 0.9, t * 0.38));
+  float thinkWave = (thinkLobe1 * 0.55 + thinkLobe2 * 0.45 + thinkSwirl * 0.6) * 0.095;
 
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-    }
-  `,
-  fragmentShader: `
-    varying vec2 vUv;
-    varying vec3 vNormal;
-    varying vec3 vPosition;
-    varying float vNoise;
-    uniform float time;
-    uniform float amplitude;
-    uniform vec3 colorCore;
-    uniform vec3 colorMid;
-    uniform vec3 colorEdge;
-    uniform float modePulse;
+  // 4. Speaking / Responding: expressive layered liquid bubble waves reactive to vocal spectrum
+  float speakSwell = snoise(dir * 1.8 + vec3(0.0, t * 1.2, -t * 0.85)) * (0.065 + bass * 0.18 + amp * 0.09);
+  float speakBubbles = snoise(dir * 3.35 - vec3(t * 1.5, -t * 1.1, t * 0.7)) * (0.032 + mid * 0.11);
+  float speakWave = sin(dir.y * 7.0 - t * 4.4) * (0.015 + mid * 0.045)
+                  + sin(dir.x * 5.2 + dir.z * 4.8 + t * 3.6) * (0.012 + treble * 0.036);
+  float speakTotal = speakSwell + speakBubbles + speakWave;
 
-    void main() {
-      vec3 viewDir = normalize(-vPosition);
-      float fresnel = clamp(1.0 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 0.0, 1.0);
-      float fresnelPower = pow(fresnel, 2.2);
+  // 5. Connecting / Interrupted: clean single-crest transitional breathing wave
+  float pulseWave = sin(dir.y * 3.8 - t * 2.8) * 0.055 + snoise(dir * 1.6 + t * 0.7) * 0.032;
 
-      // Arc-reactor hexagonal lattice overlay
-      vec2 grid = abs(fract(vUv * 24.0 - 0.5) - 0.5) / fwidth(vUv * 24.0);
-      float line = min(grid.x, grid.y);
-      float hexPattern = 1.0 - min(line, 1.0);
+  return idleWave * idleW
+       + listenWave * listenW
+       + thinkWave * thinkW
+       + speakTotal * speakW
+       + pulseWave * pulseW;
+}
+`;
 
-      vec3 color = mix(colorCore, colorMid, fresnelPower * 0.75 + vNoise * 0.2);
-      color = mix(color, colorEdge, pow(fresnel, 1.3));
-      
-      // Arc energy intensity
-      color += colorCore * (amplitude * 0.6 * (1.0 - fresnelPower));
-      color += colorMid * (amplitude * 0.75 * fresnelPower);
-      color += hexPattern * colorMid * 0.25;
+const planetVertexShader = /* glsl */ `
+${sharedNoiseGLSL}
+${planetDisplacementGLSL}
 
-      gl_FragColor = vec4(color, 1.0);
-    }
-  `
-};
+uniform float uTime;
+uniform float uIdleW;
+uniform float uListenW;
+uniform float uThinkW;
+uniform float uSpeakW;
+uniform float uPulseW;
+uniform float uAmp;
+uniform float uBass;
+uniform float uMid;
+uniform float uTreble;
 
-const JarvisAuraShader = {
-  uniforms: {
-    time: { value: 0 },
-    amplitude: { value: 0 },
-    auraColor: { value: new THREE.Color('#00e5ff') },
-  },
-  vertexShader: `
-    ${noiseGLSL}
-    varying vec3 vNormal;
-    varying vec3 vPos;
-    uniform float time;
-    uniform float amplitude;
+varying vec3 vObjPos;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying vec3 vViewNormal;
+varying float vDisp;
 
-    void main() {
-      vNormal = normalize(normalMatrix * normal);
-      float n = snoise(position * 1.8 - time * 0.4);
-      vec3 pos = position + normal * n * (0.16 + amplitude * 0.65);
-      vPos = pos;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-    }
-  `,
-  fragmentShader: `
-    varying vec3 vNormal;
-    varying vec3 vPos;
-    uniform vec3 auraColor;
-    uniform float amplitude;
-    uniform float time;
+void main() {
+  vec3 dir = normalize(position);
+  float radius = length(position);
 
-    void main() {
-      float fresnel = pow(0.72 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 3.0);
-      float alpha = clamp(fresnel * (0.4 + amplitude * 0.8), 0.0, 0.95);
-      gl_FragColor = vec4(auraColor, alpha);
-    }
-  `,
-  transparent: true,
-  side: THREE.BackSide,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false
-};
+  float disp = getDisplacement(
+    dir, uTime, uIdleW, uListenW, uThinkW, uSpeakW, uPulseW,
+    uAmp, uBass, uMid, uTreble
+  );
+
+  // Build orthonormal tangent frame on the sphere for accurate perturbed normal
+  vec3 refAxis = abs(dir.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+  vec3 tangent = normalize(cross(refAxis, dir));
+  vec3 bitangent = normalize(cross(dir, tangent));
+
+  float eps = 0.035;
+  vec3 dT = normalize(dir + tangent * eps);
+  vec3 dB = normalize(dir + bitangent * eps);
+
+  float dispT = getDisplacement(
+    dT, uTime, uIdleW, uListenW, uThinkW, uSpeakW, uPulseW,
+    uAmp, uBass, uMid, uTreble
+  );
+  float dispB = getDisplacement(
+    dB, uTime, uIdleW, uListenW, uThinkW, uSpeakW, uPulseW,
+    uAmp, uBass, uMid, uTreble
+  );
+
+  vec3 posC = dir * (radius + disp);
+  vec3 posT = dT * (radius + dispT);
+  vec3 posB = dB * (radius + dispB);
+
+  vec3 displacedNormal = normalize(cross(posT - posC, posB - posC));
+  if (dot(displacedNormal, dir) < 0.0) {
+    displacedNormal = -displacedNormal;
+  }
+
+  vObjPos = dir;
+  vDisp = disp;
+
+  vec4 worldPosition = modelMatrix * vec4(posC, 1.0);
+  vWorldPos = worldPosition.xyz;
+  vWorldNormal = normalize(mat3(modelMatrix) * displacedNormal);
+  vViewNormal = normalize(normalMatrix * displacedNormal);
+
+  gl_Position = projectionMatrix * viewMatrix * worldPosition;
+}
+`;
+
+const planetFragmentShader = /* glsl */ `
+${sharedNoiseGLSL}
+
+uniform float uTime;
+uniform float uAmp;
+uniform float uSpeakW;
+uniform float uListenW;
+uniform float uThinkW;
+uniform float uErrorW;
+
+varying vec3 vObjPos;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying vec3 vViewNormal;
+varying float vDisp;
+
+void main() {
+  vec3 N = normalize(vWorldNormal);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+
+  // Subtle slow rotation of atmospheric cloud/lunar texture on the white planet
+  float cloudAngle = uTime * 0.025;
+  float ca = cos(cloudAngle);
+  float sa = sin(cloudAngle);
+  vec3 texDir = vec3(
+    vObjPos.x * ca - vObjPos.z * sa,
+    vObjPos.y,
+    vObjPos.x * sa + vObjPos.z * ca
+  );
+
+  // Real-planet surface variation: delicate albedo bands + subtle geological/cloud wisps
+  float macro = fbm(texDir * 2.15 + vec3(0.0, uTime * 0.015, 0.0));
+  float micro = fbm(texDir * 5.6 - vec3(uTime * 0.02, 0.0, 0.0));
+  float surfaceHeight = macro * 0.65 + micro * 0.35;
+  float albedoMix = smoothstep(-0.55, 0.6, surfaceHeight);
+
+  // Pure permanent monochrome alabaster-to-pearl planet palette
+  vec3 shadowAlbedo = vec3(0.32, 0.33, 0.35);
+  vec3 midAlbedo    = vec3(0.76, 0.77, 0.79);
+  vec3 brightAlbedo = vec3(0.98, 0.985, 1.0);
+  vec3 albedo = mix(shadowAlbedo, brightAlbedo, albedoMix);
+  albedo = mix(midAlbedo, albedo, 0.85);
+
+  // Key sunlight from upper-front-right creates authentic planetary terminator shadow
+  vec3 keyLight = normalize(vec3(0.62, 0.48, 0.64));
+  float ndl = dot(N, keyLight);
+  float diffuse = smoothstep(-0.32, 0.95, ndl);
+  float softTerm = pow(max(ndl * 0.5 + 0.5, 0.0), 1.35);
+
+  // Soft secondary deep-space star bounce on shadow hemisphere so planet reads crisp and real
+  vec3 bounceLight = normalize(vec3(-0.75, -0.35, -0.45));
+  float bounce = max(dot(N, bounceLight), 0.0) * 0.14;
+
+  // Liquid pearl specular highlight across curved bubble wave crests
+  vec3 H = normalize(keyLight + V);
+  float spec = pow(max(dot(N, H), 0.0), 28.0) * (0.28 + 0.25 * (uSpeakW + uListenW + uThinkW));
+
+  // Crisp Fresnel atmospheric limb scattering (permanent pure white)
+  float fresnel = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.6);
+  float innerRim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 1.45);
+
+  // Subtle luminous lift along elevated wave crests
+  float crestGlow = smoothstep(0.015, 0.14, vDisp) * (0.22 + uAmp * 0.32);
+
+  // Combine planetary shading
+  float darkFloor = 0.09; // Shadow side sits deep in space, never muddy gray
+  vec3 litSurface = albedo * (darkFloor + diffuse * 0.78 + softTerm * 0.2 + bounce);
+  litSurface += vec3(1.0) * spec;
+  litSurface += vec3(0.95, 0.96, 0.98) * innerRim * (0.24 + uListenW * 0.14 + uThinkW * 0.12);
+  litSurface += vec3(1.0) * fresnel * (0.68 + uAmp * 0.42 + uSpeakW * 0.16);
+  litSurface += vec3(1.0) * crestGlow;
+
+  // Slight atmospheric contrast whisper on error without turning planet into neon color
+  float microPulse = 1.0 - uErrorW * (0.12 + 0.08 * sin(uTime * 5.0));
+  litSurface *= microPulse;
+
+  // Subtle filmic compression so white highlights remain detailed and sculptural
+  litSurface = litSurface / (1.0 + litSurface * 0.16);
+  litSurface = clamp(litSurface, 0.0, 1.0);
+
+  gl_FragColor = vec4(litSurface, 1.0);
+}
+`;
+
+const atmosphereVertexShader = /* glsl */ `
+${sharedNoiseGLSL}
+uniform float uTime;
+uniform float uAmp;
+uniform float uListenW;
+uniform float uThinkW;
+uniform float uSpeakW;
+
+varying vec3 vWorldNormal;
+varying vec3 vWorldPos;
+
+void main() {
+  vec3 dir = normalize(position);
+  float subtle = snoise(dir * 1.9 + uTime * 0.55) * (0.018 + uAmp * 0.06 + uSpeakW * 0.025 + uThinkW * 0.02 + uListenW * 0.022);
+  vec3 pos = position + dir * subtle;
+
+  vec4 worldPosition = modelMatrix * vec4(pos, 1.0);
+  vWorldPos = worldPosition.xyz;
+  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+
+  gl_Position = projectionMatrix * viewMatrix * worldPosition;
+}
+`;
+
+const atmosphereFragmentShader = /* glsl */ `
+uniform float uAmp;
+uniform float uSpeakW;
+uniform float uListenW;
+uniform float uThinkW;
+
+varying vec3 vWorldNormal;
+varying vec3 vWorldPos;
+
+void main() {
+  vec3 N = normalize(vWorldNormal);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  // BackSide view: facing away from camera gives soft outer corona fade
+  float rim = clamp(0.62 - dot(-N, V), 0.0, 1.0);
+  float intensity = pow(rim, 3.4);
+
+  // Subtle directional sunlight bias on corona
+  vec3 keyLight = normalize(vec3(0.62, 0.48, 0.64));
+  float sunBias = 0.55 + 0.45 * max(dot(N, keyLight), 0.0);
+
+  float alpha = intensity * (0.28 + uAmp * 0.24 + uSpeakW * 0.1 + uListenW * 0.08 + uThinkW * 0.06) * sunBias;
+  gl_FragColor = vec4(vec3(0.96, 0.97, 1.0), clamp(alpha, 0.0, 0.58));
+}
+`;
+
+const fineParticlesVertexShader = /* glsl */ `
+attribute float aScale;
+attribute float aPhase;
+
+uniform float uTime;
+uniform float uPixelRatio;
+uniform float uAmp;
+uniform float uEnergy;
+
+varying float vAlpha;
+
+void main() {
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  float dist = max(-mvPosition.z, 0.5);
+
+  float twinkle = 0.68 + 0.32 * sin(uTime * (0.9 + aScale * 0.7) + aPhase);
+  vAlpha = (0.28 + 0.58 * aScale) * twinkle * (0.85 + uEnergy * 0.35);
+
+  // Tiny high-DPI crisp points, attenuated smoothly by perspective distance
+  float pointSize = (0.9 + aScale * 1.95) * uPixelRatio * (5.2 / dist);
+  gl_PointSize = clamp(pointSize * (1.0 + uAmp * 0.18), 0.75, 4.2);
+
+  gl_Position = projectionMatrix * mvPosition;
+}
+`;
+
+const fineParticlesFragmentShader = /* glsl */ `
+varying float vAlpha;
+
+void main() {
+  vec2 uv = gl_PointCoord - vec2(0.5);
+  float d = length(uv);
+  if (d > 0.5) discard;
+
+  // Crisp bright pinprick center with smooth silky optical falloff
+  float core = smoothstep(0.5, 0.0, d);
+  float glow = pow(core, 2.4);
+  gl_FragColor = vec4(vec3(0.97, 0.98, 1.0), glow * vAlpha);
+}
+`;
 
 interface AICoreProps {
   state: AssistantState;
   analyser?: AnalyserNode | null;
   outputAnalyser: AnalyserNode | null;
   toggleConnection: () => void;
+  sphereSegments?: number;
+  atmoSegments?: number;
+  dustCount?: number;
+  reducedMotion?: boolean;
 }
 
-export const AICore = React.memo(function AICore({ state, analyser, outputAnalyser, toggleConnection }: AICoreProps) {
-  const innerRef = useRef<THREE.Mesh>(null);
-  const outerRef = useRef<THREE.Mesh>(null);
-  const particlesRef = useRef<THREE.Points>(null);
-  const jarvisRingsGroupRef = useRef<THREE.Group>(null);
-  const radialEqualizerGroupRef = useRef<THREE.Group>(null);
-  const wireframeGroupRef = useRef<THREE.Group>(null);
-  const raysRef = useRef<THREE.Group>(null);
-  const coreGlowLight = useRef<THREE.PointLight>(null);
+export const AICore = React.memo(function AICore({
+  state,
+  analyser,
+  outputAnalyser,
+  toggleConnection,
+  sphereSegments = 96,
+  atmoSegments = 48,
+  dustCount = 1200,
+  reducedMotion = false
+}: AICoreProps) {
+  const { gl } = useThree();
+  const groupRef = useRef<THREE.Group>(null);
+  const planetRef = useRef<THREE.Mesh>(null);
+  const atmoRef = useRef<THREE.Mesh>(null);
+  const dustRef = useRef<THREE.Points>(null);
+  const ringPrimaryRef = useRef<THREE.Mesh>(null);
+  const ringSecondaryRef = useRef<THREE.Mesh>(null);
 
-  // Smooth interpolation state references
-  const amplitudeRef = useRef(0);
+  // Audio smoothing refs (zero per-frame allocations)
+  const ampRef = useRef(0);
   const bassRef = useRef(0);
   const midRef = useRef(0);
   const trebleRef = useRef(0);
   const scaleRef = useRef(1);
+
+  // Smooth morph weights per assistant state
+  const weightsRef = useRef({
+    idle: 1,
+    listen: 0,
+    think: 0,
+    speak: 0,
+    pulse: 0,
+    error: 0
+  });
+
   const timeDataBuffer = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(512));
   const freqDataBuffer = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(256));
 
-  // Holographic Particle Swarm (Neutral brightness base so material color cleanly tints to Purple/White/Golden/Cyan)
-  const particleData = useMemo(() => {
-    const count = 1200;
+  const pixelRatio = useMemo(() => Math.min(gl.getPixelRatio() || 1, 2), [gl]);
+
+  // High-density sphere material for silky bubble-wave morphing
+  const planetMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uIdleW: { value: 1 },
+          uListenW: { value: 0 },
+          uThinkW: { value: 0 },
+          uSpeakW: { value: 0 },
+          uPulseW: { value: 0 },
+          uErrorW: { value: 0 },
+          uAmp: { value: 0 },
+          uBass: { value: 0 },
+          uMid: { value: 0 },
+          uTreble: { value: 0 }
+        },
+        vertexShader: planetVertexShader,
+        fragmentShader: planetFragmentShader,
+        toneMapped: false
+      }),
+    []
+  );
+
+  // Soft white planetary atmospheric corona
+  const atmoMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uAmp: { value: 0 },
+          uListenW: { value: 0 },
+          uThinkW: { value: 0 },
+          uSpeakW: { value: 0 }
+        },
+        vertexShader: atmosphereVertexShader,
+        fragmentShader: atmosphereFragmentShader,
+        transparent: true,
+        side: THREE.BackSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false
+      }),
+    []
+  );
+
+  // Fine high-quality planetary dust shell around the white planet (adaptive count per device)
+  const dustData = useMemo(() => {
+    const count = dustCount;
     const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
-    
+    const scales = new Float32Array(count);
+    const phases = new Float32Array(count);
+
     for (let i = 0; i < count; i++) {
-      const r = 1.5 + Math.pow(Math.random(), 1.6) * 3.2;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      
-      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
-      positions[i * 3 + 2] = r * Math.cos(phi);
-
-      const brightness = 0.85 + Math.random() * 0.15;
-      colors[i * 3] = brightness;
-      colors[i * 3 + 1] = brightness;
-      colors[i * 3 + 2] = brightness;
+      // Half concentrate into a delicate tilted equatorial orbital belt, half form a spherical haze
+      const isBelt = i < count * 0.55;
+      if (isBelt) {
+        const theta = Math.random() * Math.PI * 2;
+        const r = 1.48 + Math.pow(Math.random(), 1.4) * 2.15;
+        const thickness = (Math.random() - 0.5) * 0.24 * (0.4 + r * 0.2);
+        positions[i * 3] = Math.cos(theta) * r;
+        positions[i * 3 + 1] = thickness;
+        positions[i * 3 + 2] = Math.sin(theta) * r;
+        scales[i] = 0.25 + Math.pow(Math.random(), 2.2) * 0.75;
+      } else {
+        const u = Math.random();
+        const v = Math.random();
+        const theta = u * Math.PI * 2;
+        const phi = Math.acos(2 * v - 1);
+        const r = 1.42 + Math.pow(Math.random(), 1.55) * 3.8;
+        positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+        positions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+        positions[i * 3 + 2] = r * Math.cos(phi);
+        scales[i] = 0.2 + Math.pow(Math.random(), 2.5) * 0.65;
+      }
+      phases[i] = Math.random() * Math.PI * 2;
     }
-    return { positions, colors, count };
-  }, []);
 
-  // Marvel JARVIS Concentric Segmented Caliper Arcs
-  const jarvisArcsData = useMemo(() => {
-    return [
-      // Inner Primary Arc Reactor Caliper
-      { radius: 1.35, segments: 4, width: 0.02, speed: 1.2, rotX: 0.3, rotY: 0.1, arcLength: 1.1, color: '#00e5ff' },
-      // Counter-rotating High-Precision Ring
-      { radius: 1.55, segments: 6, width: 0.015, speed: -1.5, rotX: -0.5, rotY: 0.4, arcLength: 0.75, color: '#38bdf8' },
-      // Middle Gyroscopic Telemetry Caliper
-      { radius: 1.85, segments: 8, width: 0.018, speed: 1.8, rotX: 0.8, rotY: -0.3, arcLength: 0.55, color: '#ffd54f' },
-      // Outer Angular Reticle Ring
-      { radius: 2.15, segments: 12, width: 0.012, speed: -0.9, rotX: 0.1, rotY: 1.2, arcLength: 0.35, color: '#00e5ff' },
-      // Far Orbital Compass Ring
-      { radius: 2.50, segments: 6, width: 0.014, speed: 0.6, rotX: -1.1, rotY: -0.7, arcLength: 0.85, color: '#22d3ee' },
-      // Outer Perimeter Halo
-      { radius: 2.85, segments: 3, width: 0.008, speed: -0.4, rotX: 0.4, rotY: 0.6, arcLength: 1.6, color: '#38bdf8' }
-    ];
-  }, []);
+    return { positions, scales, phases, count };
+  }, [dustCount]);
 
-  // Radial Equalizer Waveform Needles (Marvel Sound Radar)
-  const radialNeedles = useMemo(() => {
-    const count = 36;
-    return Array.from({ length: count }).map((_, i) => {
-      const angle = (i / count) * Math.PI * 2;
-      return {
-        angle,
-        x: Math.cos(angle) * 1.45,
-        y: Math.sin(angle) * 1.45,
-        rotZ: angle
-      };
-    });
-  }, []);
+  const dustMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uPixelRatio: { value: pixelRatio },
+          uAmp: { value: 0 },
+          uEnergy: { value: 0 }
+        },
+        vertexShader: fineParticlesVertexShader,
+        fragmentShader: fineParticlesFragmentShader,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false
+      }),
+    [pixelRatio]
+  );
 
-  // Energy Calculation Rays
-  const raysData = useMemo(() => {
-    return Array.from({ length: 24 }).map(() => ({
-      rotX: Math.random() * Math.PI * 2,
-      rotY: Math.random() * Math.PI * 2,
-      rotZ: Math.random() * Math.PI * 2,
-      baseLength: 1.9 + Math.random() * 2.4,
-      speed: 0.8 + Math.random() * 1.2,
-      baseOpacity: 0.2 + Math.random() * 0.3
-    }));
-  }, []);
+  // Sync pixel ratio uniform cleanly if renderer DPR changes
+  useEffect(() => {
+    dustMaterial.uniforms.uPixelRatio.value = pixelRatio;
+  }, [dustMaterial, pixelRatio]);
 
-  useFrame((stateObj) => {
+  // Explicit shader material disposal on unmount
+  useEffect(() => {
+    return () => {
+      planetMaterial.dispose();
+      atmoMaterial.dispose();
+      dustMaterial.dispose();
+    };
+  }, [planetMaterial, atmoMaterial, dustMaterial]);
+
+  useFrame((stateObj, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
     const time = stateObj.clock.elapsedTime;
-    let targetAmplitude = 0;
+
+    // 1. Sample voice input/output audio energy without GC allocations
+    let targetAmp = 0;
     let targetBass = 0;
     let targetMid = 0;
     let targetTreble = 0;
 
-    // 1. Audio Frequency Processing
     if (state === 'SPEAKING' && outputAnalyser) {
       try {
         if (timeDataBuffer.current.length !== outputAnalyser.fftSize) {
           timeDataBuffer.current = new Uint8Array(outputAnalyser.fftSize);
         }
         outputAnalyser.getByteTimeDomainData(timeDataBuffer.current);
-        
+
         let sumSquares = 0;
-        const len = timeDataBuffer.current.length;
-        for (let i = 0; i < len; i++) {
+        const tLen = timeDataBuffer.current.length;
+        for (let i = 0; i < tLen; i++) {
           const norm = (timeDataBuffer.current[i] - 128) / 128.0;
           sumSquares += norm * norm;
         }
-        const rms = Math.sqrt(sumSquares / len);
+        const rms = Math.sqrt(sumSquares / tLen);
 
         if (freqDataBuffer.current.length !== outputAnalyser.frequencyBinCount) {
           freqDataBuffer.current = new Uint8Array(outputAnalyser.frequencyBinCount);
         }
         outputAnalyser.getByteFrequencyData(freqDataBuffer.current);
-        
+
         const binCount = freqDataBuffer.current.length;
         let bSum = 0;
         const bEnd = Math.min(8, binCount - 1);
         for (let i = 1; i <= bEnd; i++) bSum += freqDataBuffer.current[i];
-        targetBass = bSum / (bEnd * 255.0);
+        targetBass = bSum / (Math.max(bEnd, 1) * 255.0);
 
         let mSum = 0;
-        const mEnd = Math.min(45, binCount - 1);
+        const mEnd = Math.min(44, binCount - 1);
         for (let i = 9; i <= mEnd; i++) mSum += freqDataBuffer.current[i];
-        targetMid = mSum / ((mEnd - 9 + 1) * 255.0);
+        targetMid = mSum / (Math.max(mEnd - 9 + 1, 1) * 255.0);
 
         let tSum = 0;
-        const tEnd = Math.min(128, binCount - 1);
-        for (let i = 46; i <= tEnd; i++) tSum += freqDataBuffer.current[i];
-        targetTreble = tSum / ((tEnd - 46 + 1) * 255.0);
+        const tEnd = Math.min(120, binCount - 1);
+        for (let i = 45; i <= tEnd; i++) tSum += freqDataBuffer.current[i];
+        targetTreble = tSum / (Math.max(tEnd - 45 + 1, 1) * 255.0);
 
-        targetAmplitude = Math.min(1.0, rms * 3.6 + targetMid * 0.8);
-        if (targetAmplitude < 0.02) targetAmplitude = 0;
-      } catch (e) {
-        targetAmplitude = 0;
+        targetAmp = Math.min(1.0, rms * 3.4 + targetMid * 0.75);
+        if (targetAmp < 0.015) targetAmp = 0.04;
+      } catch {
+        targetAmp = 0.16;
       }
     } else if (state === 'LISTENING' && analyser) {
       try {
@@ -314,356 +584,185 @@ export const AICore = React.memo(function AICore({ state, analyser, outputAnalys
         }
         analyser.getByteFrequencyData(freqDataBuffer.current);
         let sum = 0;
-        for (let i = 2; i < 32; i++) sum += freqDataBuffer.current[i];
-        const micLevel = sum / (30 * 255.0);
-        targetAmplitude = micLevel * 0.8;
-      } catch (e) {}
+        const end = Math.min(36, freqDataBuffer.current.length);
+        for (let i = 2; i < end; i++) sum += freqDataBuffer.current[i];
+        const micLevel = sum / (Math.max(end - 2, 1) * 255.0);
+        targetAmp = Math.min(1.0, micLevel * 1.45);
+        targetMid = targetAmp * 0.7;
+      } catch {
+        targetAmp = 0;
+      }
     } else if (state === 'THINKING') {
-      // Golden quantum pulse when computing
-      targetAmplitude = 0.28 + Math.sin(time * 8.0) * 0.18;
-      targetMid = 0.4 + Math.sin(time * 6.0) * 0.2;
-      targetTreble = 0.5 + Math.cos(time * 10.0) * 0.3;
+      // Smooth internal contemplative wave cadence
+      targetAmp = 0.22 + 0.1 * Math.sin(time * 2.2);
+      targetMid = 0.35 + 0.12 * Math.cos(time * 1.8);
+      targetTreble = 0.25;
+    } else if (state === 'CONNECTING' || state === 'INTERRUPTED') {
+      targetAmp = 0.18 + 0.08 * Math.sin(time * 3.0);
     }
 
-    // Dynamic smoothing
-    amplitudeRef.current += (targetAmplitude - amplitudeRef.current) * 0.16;
-    bassRef.current += (targetBass - bassRef.current) * 0.14;
-    midRef.current += (targetMid - midRef.current) * 0.18;
-    trebleRef.current += (targetTreble - trebleRef.current) * 0.20;
+    // 2. Smooth exponential damping for silky liquid motion
+    ampRef.current = THREE.MathUtils.damp(ampRef.current, targetAmp, 8.5, dt);
+    bassRef.current = THREE.MathUtils.damp(bassRef.current, targetBass, 7.5, dt);
+    midRef.current = THREE.MathUtils.damp(midRef.current, targetMid, 9.0, dt);
+    trebleRef.current = THREE.MathUtils.damp(trebleRef.current, targetTreble, 10.0, dt);
 
-    const amp = amplitudeRef.current;
+    const w = weightsRef.current;
+    w.idle = THREE.MathUtils.damp(w.idle, state === 'IDLE' || state === 'DISCONNECTED' ? 1 : 0, 4.2, dt);
+    w.listen = THREE.MathUtils.damp(w.listen, state === 'LISTENING' ? 1 : 0, 4.8, dt);
+    w.think = THREE.MathUtils.damp(w.think, state === 'THINKING' ? 1 : 0, 3.8, dt);
+    w.speak = THREE.MathUtils.damp(w.speak, state === 'SPEAKING' ? 1 : 0, 5.2, dt);
+    w.pulse = THREE.MathUtils.damp(w.pulse, state === 'CONNECTING' || state === 'INTERRUPTED' ? 1 : 0, 4.5, dt);
+    w.error = THREE.MathUtils.damp(w.error, state === 'ERROR' ? 1 : 0, 4.0, dt);
+
+    const amp = ampRef.current;
     const bass = bassRef.current;
     const mid = midRef.current;
     const treble = trebleRef.current;
 
-    // Dynamic Scale
-    const targetScale = state === 'THINKING' 
-      ? 1.05 + Math.sin(time * 5.0) * 0.06 
-      : 1.0 + amp * 0.42 + (state === 'SPEAKING' ? Math.sin(time * 6.0) * amp * 0.05 : 0);
-    scaleRef.current += (targetScale - scaleRef.current) * 0.15;
-    const currentScale = scaleRef.current;
+    // Gentle planetary breathing scale
+    const targetScale =
+      1.0 +
+      w.speak * (0.02 + bass * 0.14 + amp * 0.05) +
+      w.listen * (0.015 + amp * 0.06) +
+      w.think * (0.025 + Math.sin(time * 1.9) * 0.025) +
+      w.pulse * (Math.sin(time * 2.6) * 0.022);
+    scaleRef.current = THREE.MathUtils.damp(scaleRef.current, targetScale, 7.0, dt);
+    const s = scaleRef.current;
 
-    // Colors according to State
-    const isSpeaking = state === 'SPEAKING';
-    const isThinking = state === 'THINKING';
-    const isListening = state === 'LISTENING';
-    const isError = state === 'ERROR';
+    // 3. Update primary white morphing planet
+    const pU = planetMaterial.uniforms;
+    pU.uTime.value = time;
+    pU.uIdleW.value = w.idle;
+    pU.uListenW.value = w.listen;
+    pU.uThinkW.value = w.think;
+    pU.uSpeakW.value = w.speak;
+    pU.uPulseW.value = w.pulse;
+    pU.uErrorW.value = w.error;
+    pU.uAmp.value = amp;
+    pU.uBass.value = bass;
+    pU.uMid.value = mid;
+    pU.uTreble.value = treble;
 
-    // 1. Inner Core Shader Update
-    if (innerRef.current) {
-      innerRef.current.scale.set(currentScale, currentScale, currentScale);
-      innerRef.current.rotation.y = time * (isThinking ? 1.2 : (0.28 + amp * 0.9));
-      innerRef.current.rotation.x = time * (isThinking ? 0.8 : (0.16 + amp * 0.45));
-      
-      const mat = innerRef.current.material as THREE.ShaderMaterial;
-      mat.uniforms.time.value = time;
-      mat.uniforms.amplitude.value = amp;
-
-      if (isError) {
-        mat.uniforms.colorCore.value.setHex(0xffffff);
-        mat.uniforms.colorMid.value.setHex(0xff3b30);
-        mat.uniforms.colorEdge.value.setHex(0x990000);
-      } else if (isThinking) {
-        // THINKING: Neural Purple
-        mat.uniforms.colorCore.value.setHex(0xf3e8ff);
-        mat.uniforms.colorMid.value.setHex(0xa855f7);
-        mat.uniforms.colorEdge.value.setHex(0x6b21a8);
-      } else if (isSpeaking) {
-        // SPEAKING: Pure Brilliant White
-        mat.uniforms.colorCore.value.setHex(0xffffff);
-        mat.uniforms.colorMid.value.setHex(0xf8fafc);
-        mat.uniforms.colorEdge.value.setHex(0xcbd5e1);
-      } else if (isListening) {
-        // LISTENING: Luminous Golden
-        mat.uniforms.colorCore.value.setHex(0xfff8e1);
-        mat.uniforms.colorMid.value.setHex(0xffb300);
-        mat.uniforms.colorEdge.value.setHex(0xf57c00);
-      } else {
-        // Resting Standby
-        mat.uniforms.colorCore.value.setHex(0xffffff);
-        mat.uniforms.colorMid.value.setHex(0x00e5ff);
-        mat.uniforms.colorEdge.value.setHex(0x0369a1);
-      }
+    if (planetRef.current) {
+      planetRef.current.scale.set(s, s, s);
+      // Graceful axial rotation like a real floating planet
+      const motionMult = reducedMotion ? 0.2 : 1.0;
+      const spinSpeed = (0.055 + w.think * 0.16 + w.speak * 0.06) * motionMult;
+      planetRef.current.rotation.y += dt * spinSpeed;
+      planetRef.current.rotation.x = Math.sin(time * 0.25) * (reducedMotion ? 0.015 : 0.06);
     }
 
-    // 2. Outer Energy Field
-    if (outerRef.current) {
-      const outerScale = currentScale * 1.34;
-      outerRef.current.scale.set(outerScale, outerScale, outerScale);
-      const mat = outerRef.current.material as THREE.ShaderMaterial;
-      mat.uniforms.time.value = time;
-      mat.uniforms.amplitude.value = amp;
-      
-      if (isError) {
-        mat.uniforms.auraColor.value.setHex(0xff453a);
-      } else if (isThinking) {
-        mat.uniforms.auraColor.value.setHex(0xa855f7);
-      } else if (isSpeaking) {
-        mat.uniforms.auraColor.value.setHex(0xffffff);
-      } else if (isListening) {
-        mat.uniforms.auraColor.value.setHex(0xffca28);
-      } else {
-        mat.uniforms.auraColor.value.setHex(0x00e5ff);
-      }
+    // 4. Update atmospheric halo
+    const aU = atmoMaterial.uniforms;
+    aU.uTime.value = time;
+    aU.uAmp.value = amp;
+    aU.uListenW.value = w.listen;
+    aU.uThinkW.value = w.think;
+    aU.uSpeakW.value = w.speak;
+
+    if (atmoRef.current) {
+      const atmoScale = s * (1.2 + amp * 0.08);
+      atmoRef.current.scale.set(atmoScale, atmoScale, atmoScale);
     }
 
-    // 3. JARVIS Segmented Caliper Arcs & Gyroscopes
-    if (jarvisRingsGroupRef.current) {
-      const ringMultiplier = isThinking ? 3.5 : (1.0 + amp * 4.0);
-      jarvisRingsGroupRef.current.children.forEach((child, i) => {
-        const ringMesh = child as THREE.Mesh;
-        const rData = jarvisArcsData[i];
-        if (!rData) return;
+    // 5. Update ultra-fine orbital dust belt
+    const dU = dustMaterial.uniforms;
+    dU.uTime.value = time;
+    dU.uAmp.value = amp;
+    dU.uEnergy.value = w.speak + w.listen * 0.6 + w.think * 0.7;
 
-        const dynamicSpeed = rData.speed * ringMultiplier;
-        ringMesh.rotation.z += dynamicSpeed * 0.008;
-        ringMesh.rotation.y += dynamicSpeed * 0.004;
-
-        const ringExpansion = 1.0 + (isThinking ? 0.08 * Math.sin(time * 6.0 + i) : amp * (0.15 + i * 0.05));
-        ringMesh.scale.set(ringExpansion, ringExpansion, ringExpansion);
-
-        const mat = ringMesh.material as THREE.MeshBasicMaterial;
-        mat.opacity = THREE.MathUtils.clamp(
-          (isThinking ? 0.85 : 0.65) + amp * 0.35,
-          0.2, 
-          0.98
-        );
-        if (isThinking) {
-          mat.color.setHex(0xc084fc);
-        } else if (isSpeaking) {
-          mat.color.setHex(0xffffff);
-        } else if (isListening) {
-          mat.color.setHex(0xffd54f);
-        } else if (isError) {
-          mat.color.setHex(0xff3b30);
-        } else {
-          mat.color.setHex(0x00e5ff);
-        }
-      });
+    if (dustRef.current) {
+      dustRef.current.rotation.y = time * (0.03 + w.think * 0.045);
+      dustRef.current.rotation.x = 0.22 + Math.sin(time * 0.18) * 0.04;
+      const dScale = 1.0 + bass * 0.06 + w.listen * (amp * 0.03);
+      dustRef.current.scale.set(dScale, dScale, dScale);
     }
 
-    // 4. Radial Equalizer Waveform Needles (Active when speaking/listening)
-    if (radialEqualizerGroupRef.current) {
-      radialEqualizerGroupRef.current.rotation.z = time * 0.2;
-      radialEqualizerGroupRef.current.children.forEach((child, i) => {
-        const needle = child as THREE.Mesh;
-        const phase = (i / 36) * Math.PI * 2;
-        const wave = Math.sin(time * 12.0 + phase * 4.0) * amp;
-        const needleLength = 0.08 + Math.max(0, wave * 0.55) + (isThinking ? Math.sin(time * 8.0 + i) * 0.06 : 0);
-        needle.scale.set(1.0, 1.0 + needleLength * 12.0, 1.0);
-        
-        const mat = needle.material as THREE.MeshBasicMaterial;
-        mat.opacity = THREE.MathUtils.clamp(0.3 + amp * 0.7, 0.15, 0.95);
-        if (isThinking) {
-          mat.color.setHex(0xd8b4fe);
-        } else if (isSpeaking) {
-          mat.color.setHex(0xffffff);
-        } else if (isListening) {
-          mat.color.setHex(0xffca28);
-        } else {
-          mat.color.setHex(0x38bdf8);
-        }
-      });
+    // 6. Update whisper-thin planetary orbital rings
+    if (ringPrimaryRef.current) {
+      ringPrimaryRef.current.rotation.z = time * (0.025 + w.think * 0.08);
+      ringPrimaryRef.current.rotation.x = Math.PI * 0.42 + Math.sin(time * 0.28) * 0.06;
+      const rScale = 1.0 + bass * 0.08 + w.listen * amp * 0.05;
+      ringPrimaryRef.current.scale.set(rScale, rScale, rScale);
+      const rMat = ringPrimaryRef.current.material as THREE.MeshBasicMaterial;
+      rMat.opacity = 0.11 + amp * 0.12 + w.think * 0.06;
     }
 
-    // 5. Holographic Wireframe Geometries
-    if (wireframeGroupRef.current) {
-      const spin = isThinking ? 1.5 : (0.15 + amp * 0.5);
-      wireframeGroupRef.current.rotation.x = time * spin;
-      wireframeGroupRef.current.rotation.y = time * (spin * 1.3);
-      
-      const cageScale = currentScale * 1.18;
-      wireframeGroupRef.current.scale.set(cageScale, cageScale, cageScale);
-
-      wireframeGroupRef.current.children.forEach((child, i) => {
-        const mat = (child as THREE.Mesh).material as THREE.MeshBasicMaterial;
-        mat.opacity = (i === 0 ? 0.25 : 0.15) + amp * 0.4;
-        mat.color.setHex(
-          isThinking ? 0xa855f7 :
-          isSpeaking ? 0xffffff :
-          isListening ? 0xffb300 :
-          isError ? 0xff3b30 :
-          0x00e5ff
-        );
-      });
-    }
-
-    // 6. Holographic Particle Swarm (Pure GPU transform, 60+ FPS)
-    if (particlesRef.current) {
-      const pSpin = isThinking ? 0.8 : (0.12 + treble * 0.4 + bass * 0.2);
-      particlesRef.current.rotation.y = time * pSpin;
-      particlesRef.current.rotation.z = time * (isThinking ? 0.5 : (0.05 + mid * 0.25));
-      particlesRef.current.rotation.x = Math.sin(time * 0.6) * 0.2;
-
-      const particleScale = 1.0 + (isThinking ? 0.12 * Math.sin(time * 6.0) : (bass * 0.35 + mid * 0.15));
-      particlesRef.current.scale.set(particleScale, particleScale, particleScale);
-
-      const pMat = particlesRef.current.material as THREE.PointsMaterial;
-      pMat.size = 0.022 + (isThinking ? 0.02 : mid * 0.03 + bass * 0.015);
-      pMat.opacity = THREE.MathUtils.clamp(0.75 + mid * 0.25, 0.45, 0.98);
-      pMat.color.setHex(
-        isThinking ? 0xc084fc :
-        isSpeaking ? 0xffffff :
-        isListening ? 0xffd54f :
-        isError ? 0xff3b30 :
-        0x00e5ff
-      );
-    }
-
-    // 7. Light Rays
-    if (raysRef.current) {
-      raysRef.current.rotation.y = time * (isThinking ? -0.8 : -0.2);
-      raysRef.current.children.forEach((child, i) => {
-        const ray = child as THREE.Mesh;
-        const rData = raysData[i];
-        if (!rData) return;
-
-        const pulse = Math.sin(time * rData.speed * 4.0 + i) * 0.3;
-        const rayLength = (rData.baseLength + pulse) * (1.0 + amp * 2.0);
-        ray.scale.set(1.0 + amp * 0.6, rayLength, 1.0 + amp * 0.6);
-
-        const mat = ray.material as THREE.MeshBasicMaterial;
-        mat.opacity = THREE.MathUtils.clamp(rData.baseOpacity + amp * 0.7, 0.08, 0.95);
-        mat.color.setHex(
-          isThinking ? 0xc084fc :
-          isSpeaking ? 0xffffff :
-          isListening ? 0xffca28 :
-          0x38bdf8
-        );
-      });
-    }
-
-    // 8. Core Point Light
-    if (coreGlowLight.current) {
-      coreGlowLight.current.intensity = 2.5 + amp * 5.0 + (isThinking ? Math.sin(time * 8.0) * 1.5 : 0);
-      coreGlowLight.current.color.setHex(
-        isThinking ? 0xa855f7 :
-        isSpeaking ? 0xffffff :
-        isListening ? 0xffb300 :
-        isError ? 0xff3b30 :
-        0x00e5ff
-      );
+    if (ringSecondaryRef.current) {
+      ringSecondaryRef.current.rotation.z = -time * (0.018 + w.think * 0.05);
+      ringSecondaryRef.current.rotation.x = Math.PI * 0.38 + Math.cos(time * 0.22) * 0.08;
+      ringSecondaryRef.current.rotation.y = 0.28;
+      const r2Scale = 1.0 + mid * 0.07 + w.speak * 0.04;
+      ringSecondaryRef.current.scale.set(r2Scale, r2Scale, r2Scale);
+      const r2Mat = ringSecondaryRef.current.material as THREE.MeshBasicMaterial;
+      r2Mat.opacity = 0.06 + amp * 0.08 + w.listen * 0.05;
     }
   });
 
   return (
-    <group onClick={toggleConnection}>
-      {/* Dynamic Core Point Light */}
-      <pointLight ref={coreGlowLight} distance={8} decay={2} />
-
-      {/* 1. Inner Plasma Singularity (Hex Lattice & Displacement) */}
-      <mesh ref={innerRef}>
-        <sphereGeometry args={[0.95, 48, 48]} />
-        <shaderMaterial
-          args={[JarvisCoreShader]}
-          transparent={true}
-        />
+    <group
+      ref={groupRef}
+      scale={PLANET_GROUP_SCALE}
+      onClick={(e) => {
+        if (e.delta <= 5) {
+          e.stopPropagation();
+          toggleConnection();
+        }
+      }}
+    >
+      {/* Primary luminous white morphing planet */}
+      <mesh ref={planetRef} material={planetMaterial}>
+        <sphereGeometry args={[1.08, sphereSegments, sphereSegments]} />
       </mesh>
 
-      {/* 2. Outer Energy Aura Halo */}
-      <mesh ref={outerRef}>
-        <sphereGeometry args={[1.08, 36, 36]} />
-        <shaderMaterial
-          args={[JarvisAuraShader]}
-          transparent={true}
-          side={THREE.BackSide}
+      {/* Soft pure-white atmospheric corona */}
+      <mesh ref={atmoRef} material={atmoMaterial}>
+        <sphereGeometry args={[1.1, atmoSegments, atmoSegments]} />
+      </mesh>
+
+      {/* Delicate white Saturn-like orbital hairline rings */}
+      <mesh ref={ringPrimaryRef}>
+        <torusGeometry args={[1.72, 0.0028, 12, 160]} />
+        <meshBasicMaterial
+          color="#ffffff"
+          transparent
+          opacity={0.12}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
+          toneMapped={false}
         />
       </mesh>
 
-      {/* 3. Marvel MCU JARVIS Segmented Caliper Arcs */}
-      <group ref={jarvisRingsGroupRef}>
-        {jarvisArcsData.map((arc, i) => (
-          <mesh key={i} rotation={[arc.rotX, arc.rotY, 0]}>
-            <torusGeometry args={[arc.radius, arc.width, 16, 64, arc.arcLength * Math.PI]} />
-            <meshBasicMaterial
-              color={arc.color}
-              transparent={true}
-              opacity={0.65}
-              blending={THREE.AdditiveBlending}
-              wireframe={false}
-            />
-          </mesh>
-        ))}
-      </group>
+      <mesh ref={ringSecondaryRef}>
+        <torusGeometry args={[2.16, 0.0019, 12, 160]} />
+        <meshBasicMaterial
+          color="#e5e7eb"
+          transparent
+          opacity={0.07}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
 
-      {/* 4. Radial Sonic Equalizer Radar Pins */}
-      <group ref={radialEqualizerGroupRef}>
-        {radialNeedles.map((needle, i) => (
-          <mesh key={i} position={[needle.x, needle.y, 0]} rotation={[0, 0, needle.rotZ]}>
-            <boxGeometry args={[0.015, 0.08, 0.015]} />
-            <meshBasicMaterial
-              color="#38bdf8"
-              transparent={true}
-              opacity={0.5}
-              blending={THREE.AdditiveBlending}
-            />
-          </mesh>
-        ))}
-      </group>
-
-      {/* 5. Holographic Wireframe Geometries */}
-      <group ref={wireframeGroupRef}>
-        <mesh>
-          <icosahedronGeometry args={[1.25, 1]} />
-          <meshBasicMaterial
-            color="#00e5ff"
-            wireframe={true}
-            transparent={true}
-            opacity={0.22}
-            blending={THREE.AdditiveBlending}
-          />
-        </mesh>
-        <mesh>
-          <dodecahedronGeometry args={[1.45, 0]} />
-          <meshBasicMaterial
-            color="#38bdf8"
-            wireframe={true}
-            transparent={true}
-            opacity={0.14}
-            blending={THREE.AdditiveBlending}
-          />
-        </mesh>
-      </group>
-
-      {/* 6. Holographic Particle Swarm */}
-      <points ref={particlesRef}>
-        <bufferGeometry>
+      {/* Fine high-quality white orbital micro-dust */}
+      <points ref={dustRef} material={dustMaterial}>
+        <bufferGeometry key={dustData.count}>
           <bufferAttribute
             attach="attributes-position"
-            args={[particleData.positions, 3]}
+            args={[dustData.positions, 3]}
           />
           <bufferAttribute
-            attach="attributes-color"
-            args={[particleData.colors, 3]}
+            attach="attributes-aScale"
+            args={[dustData.scales, 1]}
+          />
+          <bufferAttribute
+            attach="attributes-aPhase"
+            args={[dustData.phases, 1]}
           />
         </bufferGeometry>
-        <pointsMaterial
-          size={0.024}
-          vertexColors={true}
-          transparent={true}
-          opacity={0.8}
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
-        />
       </points>
-
-      {/* 7. Quantum Energy Rays */}
-      <group ref={raysRef}>
-        {raysData.map((ray, i) => (
-          <mesh key={i} rotation={[ray.rotX, ray.rotY, ray.rotZ]}>
-            <cylinderGeometry args={[0.003, 0.01, ray.baseLength, 6]} />
-            <meshBasicMaterial
-              color="#00e5ff"
-              transparent={true}
-              opacity={ray.baseOpacity}
-              blending={THREE.AdditiveBlending}
-              depthWrite={false}
-            />
-          </mesh>
-        ))}
-      </group>
     </group>
   );
 });
