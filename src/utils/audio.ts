@@ -87,30 +87,83 @@ export function pcmToWavBase64(pcmData: Float32Array, inputSampleRate = 16000): 
   return btoa(binary);
 }
 
-export function base64ToPcm(base64: string): Float32Array {
-  if (!base64 || typeof base64 !== 'string') return new Float32Array(0);
+export interface ParsedAudioPcm {
+  pcm: Float32Array;
+  sampleRate: number;
+}
+
+export function parseAudioBase64(base64: string): ParsedAudioPcm {
+  if (!base64 || typeof base64 !== 'string') {
+    return { pcm: new Float32Array(0), sampleRate: 24000 };
+  }
   const binary = atob(base64);
   const len = binary.length;
-  if (len < 2) return new Float32Array(0);
+  if (len < 2) {
+    return { pcm: new Float32Array(0), sampleRate: 24000 };
+  }
 
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
 
-  // If the audio buffer begins with a 44-byte RIFF/WAVE header, skip the header bytes
+  let sampleRate = 24000;
+  let byteOffset = 0;
+  let usableByteLength = bytes.length;
+
   const hasRiffHeader =
     bytes.length >= 44 &&
     bytes[0] === 0x52 && // 'R'
     bytes[1] === 0x49 && // 'I'
     bytes[2] === 0x46 && // 'F'
-    bytes[3] === 0x46;   // 'F'
-  const byteOffset = hasRiffHeader ? 44 : 0;
-  const usableByteLength = bytes.length - byteOffset;
-  const sampleCount = Math.floor(usableByteLength / 2);
-  if (sampleCount <= 0) return new Float32Array(0);
+    bytes[3] === 0x46 && // 'F'
+    bytes[8] === 0x57 && // 'W'
+    bytes[9] === 0x41 && // 'A'
+    bytes[10] === 0x56 && // 'V'
+    bytes[11] === 0x45; // 'E'
 
-  // Create an aligned ArrayBuffer to avoid any subarray offset or alignment discrepancies
+  if (hasRiffHeader) {
+    const headerView = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let offset = 12;
+    let foundData = false;
+
+    while (offset + 8 <= bytes.length) {
+      const chunkId = String.fromCharCode(
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3]
+      );
+      const chunkSize = headerView.getUint32(offset + 4, true);
+
+      if (chunkId === 'fmt ' && offset + 8 + 16 <= bytes.length) {
+        const parsedRate = headerView.getUint32(offset + 12, true);
+        if (parsedRate >= 8000 && parsedRate <= 96000) {
+          sampleRate = parsedRate;
+        }
+      } else if (chunkId === 'data') {
+        byteOffset = offset + 8;
+        usableByteLength = Math.min(chunkSize, bytes.length - byteOffset);
+        foundData = true;
+        break;
+      }
+
+      const paddedSize = chunkSize + (chunkSize % 2);
+      offset += 8 + paddedSize;
+    }
+
+    if (!foundData) {
+      byteOffset = 44;
+      usableByteLength = Math.max(0, bytes.length - 44);
+    }
+  }
+
+  const sampleCount = Math.floor(usableByteLength / 2);
+  if (sampleCount <= 0) {
+    return { pcm: new Float32Array(0), sampleRate };
+  }
+
+  // Extract strictly the PCM audio bytes (ignoring trailing C2PA/metadata chunks)
   const alignedBuffer = bytes.slice(byteOffset, byteOffset + sampleCount * 2).buffer;
   const view = new DataView(alignedBuffer);
   const pcm = new Float32Array(sampleCount);
@@ -118,8 +171,7 @@ export function base64ToPcm(base64: string): Float32Array {
     pcm[i] = view.getInt16(i * 2, true) / 32768.0;
   }
 
-  // Micro fade-in and fade-out (64 samples ~= 2.6ms at 24kHz) to eliminate audio clicks,
-  // radio static bursts, and digital pop artifacts at chunk boundaries and speech termination.
+  // Smooth micro fade-in and fade-out (64 samples ~= 2.6ms at 24kHz) to eliminate clicks/pops
   const fadeLength = Math.min(64, Math.floor(sampleCount / 4));
   for (let i = 0; i < fadeLength; i++) {
     const factor = 0.5 * (1 - Math.cos((Math.PI * i) / fadeLength));
@@ -127,5 +179,9 @@ export function base64ToPcm(base64: string): Float32Array {
     pcm[sampleCount - 1 - i] *= factor;
   }
 
-  return pcm;
+  return { pcm, sampleRate };
+}
+
+export function base64ToPcm(base64: string): Float32Array {
+  return parseAudioBase64(base64).pcm;
 }

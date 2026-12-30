@@ -433,7 +433,18 @@ Be high-energy, witty, quick with light banter, humorous, and delightfully sarca
   }
 }
 var STARTUP_TEXT = "Allow me to introduce myself. I am NEC, a virtual artificial intelligence. I am online and ready to assist you around the clock. Importing all preferences and neural memories. System is now fully operational.";
-var TTS_CACHE_FILE = import_path.default.join(import_os.default.tmpdir(), "nec-tts-cache.json");
+var DEFAULT_TTS_VOICE = "Sulafat";
+var VALID_TTS_VOICES = /* @__PURE__ */ new Set(["Sulafat", "Aoede", "Kore", "Zephyr", "Puck"]);
+function resolveTtsVoice(requestedVoice) {
+  if (requestedVoice && VALID_TTS_VOICES.has(requestedVoice)) {
+    return requestedVoice;
+  }
+  return DEFAULT_TTS_VOICE;
+}
+function getStartupCacheKey(voice = DEFAULT_TTS_VOICE) {
+  return `${voice}:${STARTUP_TEXT}`;
+}
+var TTS_CACHE_FILE = import_path.default.join(import_os.default.tmpdir(), "nec-tts-cache-v2.json");
 var ttsCache = {};
 try {
   if (import_fs.default.existsSync(TTS_CACHE_FILE)) {
@@ -447,8 +458,9 @@ function saveTtsCache() {
     const keys = Object.keys(ttsCache);
     if (keys.length > 6) {
       const trimmed = {};
-      if (ttsCache[STARTUP_TEXT]) {
-        trimmed[STARTUP_TEXT] = ttsCache[STARTUP_TEXT];
+      const defaultStartupKey = getStartupCacheKey(DEFAULT_TTS_VOICE);
+      if (ttsCache[defaultStartupKey]) {
+        trimmed[defaultStartupKey] = ttsCache[defaultStartupKey];
       }
       for (const k of keys.slice(-5)) {
         trimmed[k] = ttsCache[k];
@@ -460,7 +472,7 @@ function saveTtsCache() {
   } catch {
   }
 }
-var cachedStartupAudio = ttsCache[STARTUP_TEXT] || null;
+var cachedStartupAudio = ttsCache[getStartupCacheKey(DEFAULT_TTS_VOICE)] || null;
 var ttsModelCooldownUntil = {};
 var textModelCooldownUntil = {};
 var BASE_ZOYA_SYSTEM_INSTRUCTION = `You are NEC, a confident, intelligent, witty, emotionally aware AI companion with a natural human-like conversational personality.
@@ -650,9 +662,10 @@ function getAudioAIClient() {
     }
   });
 }
-async function synthesizeViaLiveZephyr(text) {
+async function synthesizeViaLiveVoice(text, voiceName = DEFAULT_TTS_VOICE) {
   const liveAi = getAudioAIClient();
   if (!liveAi) return null;
+  const liveVoiceName = voiceName === "Sulafat" ? "Aoede" : voiceName;
   const liveModels = [
     "gemini-4-live",
     "gemini-2.5-flash-native-audio-preview-12-2025"
@@ -685,12 +698,12 @@ async function synthesizeViaLiveZephyr(text) {
           config: {
             responseModalities: [import_genai.Modality.AUDIO],
             speechConfig: {
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: "Zephyr" } }
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: liveVoiceName } }
             },
             systemInstruction: {
               parts: [
                 {
-                  text: "You are NEC's vocal synthesizer. Speak the exact text provided by the user verbatim in a natural, warm, clear human conversational tone. Do not add, omit, or change any words."
+                  text: "You are NEC's vocal synthesizer. Speak the exact text provided by the user verbatim in a warm, natural, relaxed human conversational tone. Do not add, omit, or change any words."
                 }
               ]
             }
@@ -747,9 +760,11 @@ ${text}` }]
   }
   return null;
 }
-async function synthesizeZoyaSpeech(_ai, text) {
-  const cacheKey = text.trim();
-  if (!cacheKey) return null;
+async function synthesizeZoyaSpeech(_ai, text, requestedVoice) {
+  const cleanText = text.trim();
+  if (!cleanText) return null;
+  const voice = resolveTtsVoice(requestedVoice);
+  const cacheKey = `${voice}:${cleanText}`;
   if (ttsCache[cacheKey]) {
     return ttsCache[cacheKey];
   }
@@ -765,7 +780,8 @@ async function synthesizeZoyaSpeech(_ai, text) {
       ttsModelCooldownUntil[model] = Date.now() + (isDaily ? 2 * 60 * 1e3 : 15 * 1e3);
     }
   };
-  const interactionTtsModels = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"];
+  const interactionTtsModels = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"];
+  const naturalStyle = voice === "Puck" ? "Warm, natural, relaxed human conversational voice speaking casually like a real person \u2014 authentic inflection, zero robotic cadence" : "Warm, natural, expressive human female voice speaking casually like a real person \u2014 relaxed conversational pacing, gentle human warmth, soft natural inflection, zero robotic or announcer cadence";
   for (const ttsModel of interactionTtsModels) {
     if (ttsModelCooldownUntil[ttsModel] && now < ttsModelCooldownUntil[ttsModel]) {
       continue;
@@ -776,11 +792,11 @@ async function synthesizeZoyaSpeech(_ai, text) {
         input: [
           {
             type: "text",
-            text: cacheKey,
+            text: cleanText,
             annotations: [
               {
                 type: "speech_metadata",
-                style: "Warm, natural, clear, friendly human conversational voice"
+                style: naturalStyle
               }
             ]
           }
@@ -789,7 +805,8 @@ async function synthesizeZoyaSpeech(_ai, text) {
         generation_config: {
           speech_config: [
             {
-              voice: "Zephyr"
+              language: "en-US",
+              voice
             }
           ]
         },
@@ -805,22 +822,23 @@ async function synthesizeZoyaSpeech(_ai, text) {
       handleTtsError(ttsModel, e);
     }
   }
+  const legacyVoice = voice === "Sulafat" ? "Aoede" : voice;
   const legacyTtsModels = ["gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"];
   for (const ttsModel of legacyTtsModels) {
     if (ttsModelCooldownUntil[ttsModel] && now < ttsModelCooldownUntil[ttsModel]) {
       continue;
     }
     try {
-      const promptText = ttsModel === "gemini-2.5-flash-preview-tts" ? `Read the following text aloud verbatim without adding any extra words:
+      const promptText = ttsModel === "gemini-2.5-flash-preview-tts" ? `Speak naturally and warmly like a real human woman, reading this verbatim:
 
-${cacheKey}` : cacheKey;
+${cleanText}` : cleanText;
       const ttsRes = await audioAi.models.generateContent({
         model: ttsModel,
         contents: [{ role: "user", parts: [{ text: promptText }] }],
         config: {
           responseModalities: [import_genai.Modality.AUDIO],
           speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: "Zephyr" } }
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: legacyVoice } }
           }
         }
       });
@@ -834,7 +852,7 @@ ${cacheKey}` : cacheKey;
       handleTtsError(ttsModel, e);
     }
   }
-  const liveAudioData = await synthesizeViaLiveZephyr(cacheKey);
+  const liveAudioData = await synthesizeViaLiveVoice(cleanText, voice);
   if (liveAudioData) {
     ttsCache[cacheKey] = liveAudioData;
     saveTtsCache();
@@ -924,7 +942,7 @@ async function startServer() {
   const server = import_http.default.createServer(app);
   const bootAi = getAIClient();
   if (bootAi && !cachedStartupAudio) {
-    synthesizeZoyaSpeech(bootAi, STARTUP_TEXT).then((audio) => {
+    synthesizeZoyaSpeech(bootAi, STARTUP_TEXT, DEFAULT_TTS_VOICE).then((audio) => {
       if (audio) {
         cachedStartupAudio = audio;
         console.log("[Startup TTS] Pre-cached startup voice audio ready.");
@@ -1159,7 +1177,7 @@ async function startServer() {
   app.post("/api/chat", optionalFirebaseToken, async (req, res) => {
     try {
       const uid = req.uid || null;
-      const { text, memories, includeAudio, personalityMode, conversationHistory: clientHistory } = req.body;
+      const { text, memories, includeAudio, personalityMode, voiceName, conversationHistory: clientHistory } = req.body;
       const ai = getAIClient();
       if (!ai) {
         return res.status(500).json({ error: "GEMINI_API_KEY is not configured." });
@@ -1202,7 +1220,7 @@ async function startServer() {
       const responseText = cleanSpokenText(response.text || "I'm here\u2014what's on your mind?");
       let audioBase64 = null;
       if (includeAudio) {
-        audioBase64 = await synthesizeZoyaSpeech(ai, responseText);
+        audioBase64 = await synthesizeZoyaSpeech(ai, responseText, voiceName);
       }
       res.json({ text: responseText, audio: audioBase64 });
     } catch (err) {
@@ -1242,6 +1260,7 @@ async function startServer() {
     let isConnectionClosed = false;
     let activeTurnId = 0;
     let userPersonalityMode = "Default Zoya";
+    let userVoiceName = DEFAULT_TTS_VOICE;
     let lastSpokenModelReply = "";
     let lastUserPromptNorm = "";
     let lastUserPromptTime = 0;
@@ -1263,7 +1282,7 @@ async function startServer() {
         clientWs.send(JSON.stringify({ text: cleanReply, transcriptOnly: true, turnId }));
       }
       if (ai) {
-        const base64Audio = await synthesizeZoyaSpeech(ai, cleanReply);
+        const base64Audio = await synthesizeZoyaSpeech(ai, cleanReply, userVoiceName);
         if (!isTurnActive(turnId) || sentVoiceTurnIds.has(turnId)) return;
         if (base64Audio) {
           sentVoiceTurnIds.add(turnId);
@@ -1426,15 +1445,19 @@ Your immediately preceding spoken response was: "${lastSpokenModelReply}". Do NO
         hasHandledStartup = true;
         const startupTurnId = allocateTurnId(requestedTurnId) ?? ++activeTurnId;
         lastSpokenModelReply = STARTUP_TEXT;
-        if (cachedStartupAudio && clientWs.readyState === import_ws.WebSocket.OPEN && !sentVoiceTurnIds.has(startupTurnId)) {
+        const startupCacheKey = getStartupCacheKey(userVoiceName);
+        const readyStartupAudio = ttsCache[startupCacheKey] || (userVoiceName === DEFAULT_TTS_VOICE ? cachedStartupAudio : null);
+        if (readyStartupAudio && clientWs.readyState === import_ws.WebSocket.OPEN && !sentVoiceTurnIds.has(startupTurnId)) {
           sentVoiceTurnIds.add(startupTurnId);
-          clientWs.send(JSON.stringify({ audio: cachedStartupAudio, transcript: STARTUP_TEXT, turnId: startupTurnId }));
+          clientWs.send(JSON.stringify({ audio: readyStartupAudio, transcript: STARTUP_TEXT, turnId: startupTurnId }));
           return;
         }
         if (ai) {
-          const base64Audio = await synthesizeZoyaSpeech(ai, STARTUP_TEXT);
+          const base64Audio = await synthesizeZoyaSpeech(ai, STARTUP_TEXT, userVoiceName);
           if (base64Audio) {
-            cachedStartupAudio = base64Audio;
+            if (userVoiceName === DEFAULT_TTS_VOICE) {
+              cachedStartupAudio = base64Audio;
+            }
             if (clientWs.readyState === import_ws.WebSocket.OPEN && startupTurnId === activeTurnId && !sentVoiceTurnIds.has(startupTurnId)) {
               sentVoiceTurnIds.add(startupTurnId);
               clientWs.send(JSON.stringify({ audio: base64Audio, transcript: STARTUP_TEXT, turnId: startupTurnId }));
@@ -1629,6 +1652,21 @@ Respond in strict JSON format only.`;
           userPersonalityMode = msg.mode;
           console.log(`[WebSocket] Personality mode updated to: ${userPersonalityMode}`);
           return;
+        }
+        if (msg.type === "SET_SETTINGS") {
+          if (typeof msg.personalityMode === "string") {
+            userPersonalityMode = msg.personalityMode;
+          }
+          if (typeof msg.voiceName === "string") {
+            userVoiceName = resolveTtsVoice(msg.voiceName);
+          }
+          return;
+        }
+        if (typeof msg.voiceName === "string") {
+          userVoiceName = resolveTtsVoice(msg.voiceName);
+        }
+        if (typeof msg.personalityMode === "string") {
+          userPersonalityMode = msg.personalityMode;
         }
         if (msg.clientContent?.turns?.[0]?.parts?.[0]?.text === "System initialized. Say your startup sequence." || msg.textPrompt === "System initialized. Say your startup sequence.") {
           await handleFastTurn("System initialized. Say your startup sequence.", msg.clientTime, msg.clientTurnId);

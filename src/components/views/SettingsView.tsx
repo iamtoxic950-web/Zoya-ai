@@ -752,7 +752,7 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {(['Zephyr', 'Kore', 'Puck'] as const).map((voice) => (
+            {(['Sulafat', 'Aoede', 'Kore', 'Zephyr', 'Puck'] as const).map((voice) => (
               <button
                 key={voice}
                 type="button"

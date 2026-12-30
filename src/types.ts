@@ -61,7 +61,7 @@ export interface ReminderItem {
 }
 
 export interface UserSettings {
-  voiceName: 'Zephyr' | 'Kore' | 'Puck';
+  voiceName: 'Sulafat' | 'Aoede' | 'Kore' | 'Zephyr' | 'Puck';
   autoSpeakChat: boolean;
   personalityMode: ZoyaPersonalityMode;
   responseStyle: 'concise' | 'balanced' | 'detailed';

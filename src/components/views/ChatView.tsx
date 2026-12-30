@@ -85,6 +85,7 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
         body: JSON.stringify({
           text,
           personalityMode,
+          voiceName: settings.voiceName,
           memories: memoryService.getMemoriesList(),
           includeAudio: settings.autoSpeakChat,
           conversationHistory: conversation.messages.slice(-8)

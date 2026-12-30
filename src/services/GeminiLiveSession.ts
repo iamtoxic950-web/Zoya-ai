@@ -1,6 +1,7 @@
-import { pcmToWavBase64, base64ToPcm } from '../utils/audio';
+import { pcmToWavBase64, parseAudioBase64 } from '../utils/audio';
 import { AssistantState } from '../types';
 import { memoryService } from './MemoryService';
+import { settingsService } from './SettingsService';
 import { getAudioContext, unlockAudioContext } from '../utils/sfx';
 import { getLocalDeviceId } from './LocalDeviceStorage';
 import { getLiveWebSocketUrl, getApiEndpoint } from '../config/api';
@@ -785,10 +786,13 @@ export class GeminiLiveSession {
     this.startThinkingSafetyWatchdog();
 
     if (this.isSocketOpen()) {
+      const currentSettings = settingsService.getSettings();
       this.ws!.send(
         JSON.stringify({
           audioWav: wavBase64,
           clientTurnId: turnId,
+          voiceName: currentSettings.voiceName,
+          personalityMode: currentSettings.personalityMode,
           clientTime: new Date().toLocaleString()
         })
       );
@@ -964,6 +968,15 @@ export class GeminiLiveSession {
           }, WS_KEEPALIVE_INTERVAL_MS);
 
           if (ws.readyState === WebSocket.OPEN) {
+            const currentSettings = settingsService.getSettings();
+            ws.send(
+              JSON.stringify({
+                type: 'SET_SETTINGS',
+                voiceName: currentSettings.voiceName,
+                personalityMode: currentSettings.personalityMode
+              })
+            );
+
             const cachedMemories = memoryService.getMemoriesList();
             if (cachedMemories.length > 0) {
               ws.send(
@@ -987,6 +1000,7 @@ export class GeminiLiveSession {
                 JSON.stringify({
                   textPrompt: 'System initialized. Say your startup sequence.',
                   clientTurnId: startupTurnId,
+                  voiceName: currentSettings.voiceName,
                   clientTime: new Date().toLocaleString()
                 })
               );
@@ -1324,11 +1338,11 @@ export class GeminiLiveSession {
       }
 
       const item = this.audioQueue.shift()!;
-      const pcmData = base64ToPcm(item.base64Pcm);
+      const { pcm: pcmData, sampleRate } = parseAudioBase64(item.base64Pcm);
       if (pcmData.length === 0) continue;
 
       try {
-        const audioBuffer = sharedOutputAudioCtx.createBuffer(1, pcmData.length, 24000);
+        const audioBuffer = sharedOutputAudioCtx.createBuffer(1, pcmData.length, sampleRate);
         audioBuffer.getChannelData(0).set(pcmData);
 
         const source = sharedOutputAudioCtx.createBufferSource();
@@ -1409,21 +1423,32 @@ export class GeminiLiveSession {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         activeBrowserUtterance = utterance;
-        utterance.rate = 0.98;
-        utterance.pitch = 1.0;
+        utterance.rate = 0.96;
+        utterance.pitch = 1.04;
 
         const voices = window.speechSynthesis.getVoices();
+        const femaleVoiceHints = [
+          'Aria',
+          'Jenny',
+          'Ava',
+          'Emma',
+          'Samantha',
+          'Karen',
+          'Moira',
+          'Serena',
+          'Veena',
+          'Google UK English Female',
+          'Natural',
+          'Neural',
+          'Enhanced',
+          'Premium'
+        ];
         const preferredVoice =
-          voices.find(
-            v =>
-              (v.name.includes('Neural') ||
-                v.name.includes('Natural') ||
-                v.name.includes('Enhanced') ||
-                v.name.includes('Premium') ||
-                v.name.includes('Samantha') ||
-                v.name.includes('Google')) &&
-              v.lang.startsWith('en')
-          ) || voices.find(v => v.lang.startsWith('en'));
+          femaleVoiceHints
+            .map(hint => voices.find(v => v.lang.startsWith('en') && v.name.includes(hint)))
+            .find(Boolean) ||
+          voices.find(v => v.lang.startsWith('en') && /female/i.test(v.name)) ||
+          voices.find(v => v.lang.startsWith('en'));
         if (preferredVoice) {
           utterance.voice = preferredVoice;
         }
@@ -1469,12 +1494,15 @@ export class GeminiLiveSession {
       'X-Zoya-Device-Id': getLocalDeviceId()
     };
 
+    const currentSettings = settingsService.getSettings();
     fetch(getApiEndpoint('/api/chat'), {
       method: 'POST',
       headers,
       body: JSON.stringify({
         text: trimmed,
         memories: memoryService.getMemoriesList(),
+        personalityMode: currentSettings.personalityMode,
+        voiceName: currentSettings.voiceName,
         includeAudio: true
       })
     })
@@ -1585,10 +1613,13 @@ export class GeminiLiveSession {
     this.startThinkingSafetyWatchdog();
 
     if (this.isSocketOpen()) {
+      const currentSettings = settingsService.getSettings();
       this.ws!.send(
         JSON.stringify({
           textPrompt: trimmed,
           clientTurnId: turnId,
+          voiceName: currentSettings.voiceName,
+          personalityMode: currentSettings.personalityMode,
           clientTime: new Date().toLocaleString()
         })
       );
