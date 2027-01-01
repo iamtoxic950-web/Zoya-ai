@@ -40,7 +40,7 @@ import {
   MacroDroidStatus,
   StorageStatus
 } from '../../services/ZoyaNativeBridge';
-import { getApiBaseUrl, setApiBaseUrl } from '../../config/api';
+import { getApiBaseUrl, setApiBaseUrl, isAiStudioPreviewHost } from '../../config/api';
 
 interface SettingsViewProps {
   onBackToVoice: () => void;
@@ -668,7 +668,9 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
                 </button>
               </div>
               <div className="text-[11px] text-white/45 truncate">
-                {customApiUrl || 'Same-origin server'}
+                {isAiStudioPreviewHost()
+                  ? 'AI Studio server (active in preview)'
+                  : customApiUrl || 'Same-origin server'}
               </div>
               {isApiUrlEditing && (
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
@@ -752,18 +754,26 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {(['Sulafat', 'Aoede', 'Kore', 'Zephyr', 'Puck'] as const).map((voice) => (
+            {([
+              { id: 'Orus', label: 'Orus (Jarvis)' },
+              { id: 'Charon', label: 'Charon (Deep)' },
+              { id: 'Puck', label: 'Puck (British)' },
+              { id: 'Sulafat', label: 'Sulafat' },
+              { id: 'Aoede', label: 'Aoede' },
+              { id: 'Kore', label: 'Kore' },
+              { id: 'Zephyr', label: 'Zephyr' },
+            ] as const).map((voice) => (
               <button
-                key={voice}
+                key={voice.id}
                 type="button"
-                onClick={() => handleUpdate({ voiceName: voice })}
+                onClick={() => handleUpdate({ voiceName: voice.id })}
                 className={`min-h-[38px] px-4 py-1.5 rounded-xl text-[12px] transition-all cursor-pointer border ${
-                  settings.voiceName === voice
+                  settings.voiceName === voice.id
                     ? 'border-white/[0.28] bg-white/[0.12] text-white'
                     : 'border-white/[0.1] bg-white/[0.03] text-white/65 hover:border-white/[0.2] hover:text-white'
                 }`}
               >
-                {voice}
+                {voice.label}
               </button>
             ))}
           </div>

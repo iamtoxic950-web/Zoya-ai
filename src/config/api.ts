@@ -10,8 +10,20 @@ const DEFAULT_RENDER_BACKEND_URL = 'https://zoya-ai.onrender.com';
 
 const STORAGE_KEY_API_BASE = 'zoya_custom_api_base_url';
 
+export function isAiStudioPreviewHost(): boolean {
+  if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return false;
+  const host = window.location?.hostname || '';
+  return host.endsWith('.run.app');
+}
+
 export function getApiBaseUrl(): string {
-  // 1. Check user-configured override in localStorage (useful in Settings)
+  // In Google AI Studio hosted previews (*.run.app), always use the same-origin
+  // AI Studio backend so a saved external URL cannot hijack preview voice/chat.
+  if (isAiStudioPreviewHost()) {
+    return '';
+  }
+
+  // 1. Check user-configured override in localStorage (useful in Android APK / self-hosting)
   if (typeof window !== 'undefined') {
     const saved = localStorage.getItem(STORAGE_KEY_API_BASE);
     if (saved && saved.trim()) {

@@ -1544,33 +1544,52 @@ export class GeminiLiveSession {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         activeBrowserUtterance = utterance;
-        utterance.rate = 0.98;
-        utterance.pitch = 1.0;
+        const selectedVoice = settingsService.getSettings().voiceName;
+        const isMaleSelected = selectedVoice === 'Orus' || selectedVoice === 'Charon' || selectedVoice === 'Puck';
+        utterance.rate = isMaleSelected ? 0.94 : 0.98;
+        utterance.pitch = isMaleSelected ? 0.90 : 1.0;
 
         const voices = window.speechSynthesis.getVoices();
-        const femaleVoiceHints = [
-          'Aria',
-          'Jenny',
-          'Ava',
-          'Emma',
-          'Samantha',
-          'Karen',
-          'Moira',
-          'Serena',
-          'Veena',
-          'Google हिन्दी',
-          'Google US English',
-          'Google UK English Female',
-          'Natural',
-          'Neural',
-          'Enhanced',
-          'Premium'
-        ];
+        const preferredHints = isMaleSelected
+          ? [
+              'Google UK English Male',
+              'Daniel',
+              'Arthur',
+              'Oliver',
+              'George',
+              'Ryan',
+              'Brian',
+              'Rishi',
+              'Microsoft George',
+              'Microsoft Ryan',
+              'Male',
+              'Natural',
+              'Neural',
+              'Enhanced'
+            ]
+          : [
+              'Aria',
+              'Jenny',
+              'Ava',
+              'Emma',
+              'Samantha',
+              'Google UK English Female',
+              'Natural',
+              'Neural',
+              'Enhanced'
+            ];
         const preferredVoice =
-          femaleVoiceHints
-            .map(hint => voices.find(v => (v.lang.startsWith('en') || v.lang.startsWith('hi')) && v.name.includes(hint)))
+          preferredHints
+            .map(hint =>
+              voices.find(
+                v =>
+                  (v.lang.startsWith('en-GB') || v.lang.startsWith('en')) &&
+                  v.name.includes(hint)
+              )
+            )
             .find(Boolean) ||
-          voices.find(v => v.lang.startsWith('en') && /female/i.test(v.name)) ||
+          voices.find(v => v.lang.startsWith('en-GB') && (isMaleSelected ? !/female/i.test(v.name) : /female/i.test(v.name))) ||
+          voices.find(v => v.lang.startsWith('en') && (isMaleSelected ? /male/i.test(v.name) : /female/i.test(v.name))) ||
           voices.find(v => v.lang.startsWith('en'));
         if (preferredVoice) {
           utterance.voice = preferredVoice;

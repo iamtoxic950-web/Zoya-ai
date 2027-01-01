@@ -460,8 +460,9 @@ function getPersonalityInstruction(mode: string = 'Default Zoya'): string {
 
 const STARTUP_TEXT = "Allow me to introduce myself. I am NEC, a virtual artificial intelligence. I am online and ready to assist you around the clock. Importing all preferences and neural memories. System is now fully operational.";
 
-const DEFAULT_TTS_VOICE = 'Sulafat';
-const VALID_TTS_VOICES = new Set(['Sulafat', 'Aoede', 'Kore', 'Zephyr', 'Puck']);
+const DEFAULT_TTS_VOICE = 'Orus';
+const MALE_JARVIS_VOICES = new Set(['Orus', 'Charon', 'Puck']);
+const VALID_TTS_VOICES = new Set(['Orus', 'Charon', 'Puck', 'Sulafat', 'Aoede', 'Kore', 'Zephyr']);
 function resolveTtsVoice(requestedVoice?: string): string {
   if (requestedVoice && VALID_TTS_VOICES.has(requestedVoice)) {
     return requestedVoice;
@@ -473,7 +474,7 @@ function getStartupCacheKey(voice = DEFAULT_TTS_VOICE): string {
 }
 
 // Store runtime TTS cache in OS temp directory so it never bloats the workspace or builds
-const TTS_CACHE_FILE = path.join(os.tmpdir(), 'nec-tts-cache-v3.json');
+const TTS_CACHE_FILE = path.join(os.tmpdir(), 'nec-tts-cache-v4-jarvis.json');
 let ttsCache: Record<string, string> = {};
 try {
   if (fs.existsSync(TTS_CACHE_FILE)) {
@@ -671,8 +672,15 @@ const ZOYA_TOOLS = [
   }
 ];
 
+function resolveGeminiApiKey(): string | null {
+  const raw = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.API_KEY;
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
+  return cleaned || null;
+}
+
 function getAIClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const apiKey = resolveGeminiApiKey();
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
@@ -688,7 +696,7 @@ function getAIClient(): GoogleGenAI | null {
 // Audio TTS and Live API require v1beta (SDK 3.0+ defaults to v1).
 // Leaving retryOptions omitted makes generateContent use direct fetch() with full JSON errors instead of opaque retry wrappers.
 function getAudioAIClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const apiKey = resolveGeminiApiKey();
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
@@ -778,8 +786,9 @@ async function synthesizeViaLiveVoice(text: string, voiceName = DEFAULT_TTS_VOIC
   const liveAi = getAudioAIClient();
   if (!liveAi) return null;
 
-  // Gemini Live prebuilt voices support Aoede/Kore/Zephyr/Puck; map Sulafat -> Aoede for Live fallback
+  // Gemini Live prebuilt voices support Orus/Charon/Puck/Aoede/Kore/Zephyr; map Sulafat -> Aoede for Live fallback
   const liveVoiceName = voiceName === 'Sulafat' ? 'Aoede' : voiceName;
+  const isMaleVoice = MALE_JARVIS_VOICES.has(liveVoiceName);
   const liveModels = [
     'gemini-4-live',
     'gemini-2.5-flash-native-audio-preview-12-2025',
@@ -822,7 +831,9 @@ async function synthesizeViaLiveVoice(text: string, voiceName = DEFAULT_TTS_VOIC
               systemInstruction: {
                 parts: [
                   {
-                    text: 'You are NEC, a warm, natural young woman speaking casually to a close friend. Read the exact message below out loud with authentic human warmth, relaxed rhythm, and soft natural inflection. Never add, skip, or change any words.',
+                    text: isMaleVoice
+                      ? 'You are NEC, a calm, refined British male gentleman butler speaking effortlessly like a real human actor. Read the exact message below out loud with composed warmth, relaxed breath, and natural understated inflection. Never add, skip, or change any words.'
+                      : 'You are NEC, a warm, natural young woman speaking casually to a close friend. Read the exact message below out loud with authentic human warmth, relaxed rhythm, and soft natural inflection. Never add, skip, or change any words.',
                   },
                 ],
               },
@@ -925,18 +936,25 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
       }
     };
 
-    const naturalStyle =
-      voice === 'Puck'
-        ? 'Warm, soft, relaxed natural human voice speaking casually like a close friend'
-        : 'Warm, soft, relaxed natural human female voice speaking casually like a friend';
+    const isMaleVoice = MALE_JARVIS_VOICES.has(voice);
+    const speechLanguage = isMaleVoice ? 'en-GB' : 'en-US';
+    const naturalStyle = isMaleVoice
+      ? 'Deep, velvety, calm, composed refined British male gentleman speaking effortlessly like a real human actor — warm, steady, polite, relaxed natural breath and pacing'
+      : 'Warm, soft, relaxed natural human female voice speaking casually like a friend';
 
-    // 1. Primary fast expressive TTS (3.8 Flash Lite when daily quota is available; { maxRetries: 0 } fails over in ~140ms)
-    const fastInteractionModel = 'gemini-3.8-flash-lite-tts';
-    if (!ttsModelCooldownUntil[fastInteractionModel] || now >= ttsModelCooldownUntil[fastInteractionModel]) {
+    // 1. Expressive flagship & fast TTS models (en-GB refined British male for Jarvis voices; { maxRetries: 0 } fails over quickly)
+    const interactionModels: Array<{ model: string; timeoutMs: number }> = [
+      { model: 'gemini-3.8-flash-tts', timeoutMs: 8500 },
+      { model: 'gemini-3.8-flash-lite-tts', timeoutMs: 6500 },
+    ];
+    for (const { model: interactionModel, timeoutMs } of interactionModels) {
+      if (ttsModelCooldownUntil[interactionModel] && now < ttsModelCooldownUntil[interactionModel]) {
+        continue;
+      }
       try {
         const interaction = await audioAi.interactions.create(
           {
-            model: fastInteractionModel,
+            model: interactionModel,
             input: [
               {
                 type: 'text',
@@ -953,14 +971,14 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
             generation_config: {
               speech_config: [
                 {
-                  language: 'en-US',
+                  language: speechLanguage,
                   voice,
                 },
               ],
             },
             store: false,
           } as any,
-          { maxRetries: 0, timeout: 6500 } as any
+          { maxRetries: 0, timeout: timeoutMs } as any
         );
         const rawAudio = (interaction as any)?.output_audio?.data || null;
         if (rawAudio) {
@@ -970,11 +988,11 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
           return cleanWav;
         }
       } catch (e: any) {
-        handleTtsError(fastInteractionModel, e);
+        handleTtsError(interactionModel, e);
       }
     }
 
-  // 2. High-reliability Gemini 3.1 Flash TTS Preview (supports Sulafat directly, ~3s, wrapped cleanly in RIFF WAV)
+  // 2. High-reliability Gemini 3.1 Flash TTS Preview (supports Orus/Charon/Puck/Sulafat directly, wrapped cleanly in RIFF WAV)
   const previewModel = 'gemini-3.1-flash-tts-preview';
   if (!ttsModelCooldownUntil[previewModel] || now >= ttsModelCooldownUntil[previewModel]) {
     try {
@@ -989,7 +1007,7 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
             },
           },
         }),
-        7500,
+        9500,
         previewModel
       );
       const inlinePart = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData;
@@ -1193,7 +1211,12 @@ async function startServer() {
   }
   
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+    res.json({
+      status: 'ok',
+      geminiConfigured: Boolean(resolveGeminiApiKey()),
+      defaultVoice: DEFAULT_TTS_VOICE,
+      timestamp: new Date().toISOString()
+    });
   });
 
   // REST Memories API (Authenticated per Firebase UID)
@@ -1378,7 +1401,11 @@ async function startServer() {
       }
       const ai = getAIClient();
       if (!ai) {
-        return res.status(500).json({ error: 'GEMINI_API_KEY is not configured.' });
+        return res.status(200).json({
+          success: false,
+          error: 'GEMINI_API_KEY is not configured on this server. Add GEMINI_API_KEY in your hosting environment variables and redeploy.',
+          requiresPaidKey: false
+        });
       }
 
       console.log(`[ImageGen] Generating image for prompt: "${prompt.slice(0, 80)}..."`);
@@ -1456,7 +1483,11 @@ async function startServer() {
       const { text, memories, includeAudio, personalityMode, voiceName, conversationHistory: clientHistory } = req.body;
       const ai = getAIClient();
       if (!ai) {
-        return res.status(500).json({ error: 'GEMINI_API_KEY is not configured.' });
+        return res.status(200).json({
+          text: 'GEMINI_API_KEY is not configured on this server yet. Please add GEMINI_API_KEY to your Render or backend Environment Variables and restart the service.',
+          audio: null,
+          requiresApiKey: true
+        });
       }
 
       // Authenticated users sync Firestore; no-login local devices use ONLY their own request memories
@@ -1494,13 +1525,25 @@ async function startServer() {
 
       let contents: any = text || 'Hey';
       if (Array.isArray(clientHistory) && clientHistory.length > 0) {
-        contents = [
-          ...clientHistory.slice(-10).map((h: any) => ({
+        const sanitizedHistory = clientHistory
+          .filter(
+            (h: any) =>
+              h &&
+              typeof h.text === 'string' &&
+              h.text.trim().length > 0 &&
+              !h.text.startsWith('Connection glitch:')
+          )
+          .slice(-10)
+          .map((h: any) => ({
             role: h.sender === 'user' ? 'user' : 'model',
-            parts: [{ text: h.text }]
-          })),
-          { role: 'user', parts: [{ text: text || 'Hey' }] }
-        ];
+            parts: [{ text: h.text.trim().slice(0, 2000) }]
+          }));
+        if (sanitizedHistory.length > 0) {
+          contents = [
+            ...sanitizedHistory,
+            { role: 'user', parts: [{ text: text || 'Hey' }] }
+          ];
+        }
       }
 
       const response = await generateWithFallback(ai, contents, fullInstruction, false);

@@ -74,36 +74,62 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
 
     const settings = settingsService.getSettings();
 
-    try {
-      // 2. Fetch Zoya reply from API with local memories & personality (no login required)
-      const response = await fetch(getApiEndpoint('/api/chat'), {
+    const historyPayload = conversation.messages
+      .filter((m) => typeof m.text === 'string' && m.text.trim() && !m.text.startsWith('Connection glitch:'))
+      .slice(-8)
+      .map((m) => ({
+        sender: m.sender,
+        text: m.text.slice(0, 2000)
+      }));
+
+    const requestBody = JSON.stringify({
+      text,
+      personalityMode,
+      voiceName: settings.voiceName,
+      memories: memoryService.getMemoriesList(),
+      includeAudio: settings.autoSpeakChat,
+      conversationHistory: historyPayload
+    });
+
+    const sendChatRequest = () =>
+      fetch(getApiEndpoint('/api/chat'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Zoya-Device-Id': getLocalDeviceId()
         },
-        body: JSON.stringify({
-          text,
-          personalityMode,
-          voiceName: settings.voiceName,
-          memories: memoryService.getMemoriesList(),
-          includeAudio: settings.autoSpeakChat,
-          conversationHistory: conversation.messages.slice(-8)
-        })
+        body: requestBody
       });
 
+    try {
+      // 2. Fetch reply from API with one automatic retry on transient server restart/5xx glitches
+      let response = await sendChatRequest();
+      if ([500, 502, 503, 504].includes(response.status)) {
+        await new Promise((r) => setTimeout(r, 1200));
+        response = await sendChatRequest();
+      }
+
       if (!response.ok) {
-        throw new Error(`Server returned ${response.status}`);
+        let serverDetail = '';
+        try {
+          const errJson = await response.json();
+          if (typeof errJson?.error === 'string' && errJson.error.trim()) {
+            serverDetail = errJson.error.trim();
+          }
+        } catch {
+          // Ignore non-JSON error body
+        }
+        throw new Error(serverDetail || `Temporary server error (${response.status})`);
       }
 
       const data = await response.json();
       const replyText = data.text || "I'm with you—let's keep going.";
 
-      // 3. Add Zoya reply to conversation
+      // 3. Add reply to conversation
       const updated = await chatHistoryService.addMessage(conversation.id, {
         sender: 'zoya',
         text: replyText,
-        audioBase64: data.audio
+        audioBase64: data.audio || undefined
       });
 
       setConversation(updated);
@@ -113,10 +139,10 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
         playBase64Audio(data.audio, updated.messages[updated.messages.length - 1].id);
       }
     } catch (err: any) {
-      console.error('[ChatView] Error sending message:', err);
+      console.warn('[ChatView] Request notice:', err?.message || err);
       await chatHistoryService.addMessage(conversation.id, {
         sender: 'zoya',
-        text: `Connection glitch: ${err.message || 'Unable to connect to neural matrix'}. Please try again.`
+        text: `Unable to reach the assistant right now. ${err?.message || 'Please try again in a moment.'}`
       });
     } finally {
       setIsLoading(false);

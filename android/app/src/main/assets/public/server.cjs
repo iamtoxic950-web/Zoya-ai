@@ -433,8 +433,9 @@ Be high-energy, witty, quick with light banter, humorous, and delightfully sarca
   }
 }
 var STARTUP_TEXT = "Allow me to introduce myself. I am NEC, a virtual artificial intelligence. I am online and ready to assist you around the clock. Importing all preferences and neural memories. System is now fully operational.";
-var DEFAULT_TTS_VOICE = "Sulafat";
-var VALID_TTS_VOICES = /* @__PURE__ */ new Set(["Sulafat", "Aoede", "Kore", "Zephyr", "Puck"]);
+var DEFAULT_TTS_VOICE = "Orus";
+var MALE_JARVIS_VOICES = /* @__PURE__ */ new Set(["Orus", "Charon", "Puck"]);
+var VALID_TTS_VOICES = /* @__PURE__ */ new Set(["Orus", "Charon", "Puck", "Sulafat", "Aoede", "Kore", "Zephyr"]);
 function resolveTtsVoice(requestedVoice) {
   if (requestedVoice && VALID_TTS_VOICES.has(requestedVoice)) {
     return requestedVoice;
@@ -444,7 +445,7 @@ function resolveTtsVoice(requestedVoice) {
 function getStartupCacheKey(voice = DEFAULT_TTS_VOICE) {
   return `${voice}:${STARTUP_TEXT}`;
 }
-var TTS_CACHE_FILE = import_path.default.join(import_os.default.tmpdir(), "nec-tts-cache-v3.json");
+var TTS_CACHE_FILE = import_path.default.join(import_os.default.tmpdir(), "nec-tts-cache-v4-jarvis.json");
 var ttsCache = {};
 try {
   if (import_fs.default.existsSync(TTS_CACHE_FILE)) {
@@ -637,8 +638,14 @@ var ZOYA_TOOLS = [
     ]
   }
 ];
+function resolveGeminiApiKey() {
+  const raw = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.API_KEY;
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^["']|["']$/g, "").trim();
+  return cleaned || null;
+}
 function getAIClient() {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const apiKey = resolveGeminiApiKey();
   if (!apiKey) return null;
   return new import_genai.GoogleGenAI({
     apiKey,
@@ -651,7 +658,7 @@ function getAIClient() {
   });
 }
 function getAudioAIClient() {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const apiKey = resolveGeminiApiKey();
   if (!apiKey) return null;
   return new import_genai.GoogleGenAI({
     apiKey,
@@ -733,6 +740,7 @@ async function synthesizeViaLiveVoice(text, voiceName = DEFAULT_TTS_VOICE) {
   const liveAi = getAudioAIClient();
   if (!liveAi) return null;
   const liveVoiceName = voiceName === "Sulafat" ? "Aoede" : voiceName;
+  const isMaleVoice = MALE_JARVIS_VOICES.has(liveVoiceName);
   const liveModels = [
     "gemini-4-live",
     "gemini-2.5-flash-native-audio-preview-12-2025"
@@ -770,7 +778,7 @@ async function synthesizeViaLiveVoice(text, voiceName = DEFAULT_TTS_VOICE) {
             systemInstruction: {
               parts: [
                 {
-                  text: "You are NEC, a warm, natural young woman speaking casually to a close friend. Read the exact message below out loud with authentic human warmth, relaxed rhythm, and soft natural inflection. Never add, skip, or change any words."
+                  text: isMaleVoice ? "You are NEC, a calm, refined British male gentleman butler speaking effortlessly like a real human actor. Read the exact message below out loud with composed warmth, relaxed breath, and natural understated inflection. Never add, skip, or change any words." : "You are NEC, a warm, natural young woman speaking casually to a close friend. Read the exact message below out loud with authentic human warmth, relaxed rhythm, and soft natural inflection. Never add, skip, or change any words."
                 }
               ]
             }
@@ -854,13 +862,21 @@ async function synthesizeZoyaSpeech(_ai, text, requestedVoice) {
         ttsModelCooldownUntil[model] = Date.now() + (isDaily ? 60 * 60 * 1e3 : 20 * 1e3);
       }
     };
-    const naturalStyle = voice === "Puck" ? "Warm, soft, relaxed natural human voice speaking casually like a close friend" : "Warm, soft, relaxed natural human female voice speaking casually like a friend";
-    const fastInteractionModel = "gemini-3.8-flash-lite-tts";
-    if (!ttsModelCooldownUntil[fastInteractionModel] || now >= ttsModelCooldownUntil[fastInteractionModel]) {
+    const isMaleVoice = MALE_JARVIS_VOICES.has(voice);
+    const speechLanguage = isMaleVoice ? "en-GB" : "en-US";
+    const naturalStyle = isMaleVoice ? "Deep, velvety, calm, composed refined British male gentleman speaking effortlessly like a real human actor \u2014 warm, steady, polite, relaxed natural breath and pacing" : "Warm, soft, relaxed natural human female voice speaking casually like a friend";
+    const interactionModels = [
+      { model: "gemini-3.8-flash-tts", timeoutMs: 8500 },
+      { model: "gemini-3.8-flash-lite-tts", timeoutMs: 6500 }
+    ];
+    for (const { model: interactionModel, timeoutMs } of interactionModels) {
+      if (ttsModelCooldownUntil[interactionModel] && now < ttsModelCooldownUntil[interactionModel]) {
+        continue;
+      }
       try {
         const interaction = await audioAi.interactions.create(
           {
-            model: fastInteractionModel,
+            model: interactionModel,
             input: [
               {
                 type: "text",
@@ -877,14 +893,14 @@ async function synthesizeZoyaSpeech(_ai, text, requestedVoice) {
             generation_config: {
               speech_config: [
                 {
-                  language: "en-US",
+                  language: speechLanguage,
                   voice
                 }
               ]
             },
             store: false
           },
-          { maxRetries: 0, timeout: 6500 }
+          { maxRetries: 0, timeout: timeoutMs }
         );
         const rawAudio = interaction?.output_audio?.data || null;
         if (rawAudio) {
@@ -894,7 +910,7 @@ async function synthesizeZoyaSpeech(_ai, text, requestedVoice) {
           return cleanWav;
         }
       } catch (e) {
-        handleTtsError(fastInteractionModel, e);
+        handleTtsError(interactionModel, e);
       }
     }
     const previewModel = "gemini-3.1-flash-tts-preview";
@@ -911,7 +927,7 @@ async function synthesizeZoyaSpeech(_ai, text, requestedVoice) {
               }
             }
           }),
-          7500,
+          9500,
           previewModel
         );
         const inlinePart = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData;
@@ -1073,7 +1089,12 @@ async function startServer() {
     });
   }
   app.get("/api/health", (_req, res) => {
-    res.json({ status: "ok", timestamp: (/* @__PURE__ */ new Date()).toISOString() });
+    res.json({
+      status: "ok",
+      geminiConfigured: Boolean(resolveGeminiApiKey()),
+      defaultVoice: DEFAULT_TTS_VOICE,
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
   });
   app.get("/api/memories", verifyFirebaseToken, async (req, res) => {
     try {
@@ -1239,7 +1260,11 @@ async function startServer() {
       }
       const ai = getAIClient();
       if (!ai) {
-        return res.status(500).json({ error: "GEMINI_API_KEY is not configured." });
+        return res.status(200).json({
+          success: false,
+          error: "GEMINI_API_KEY is not configured on this server. Add GEMINI_API_KEY in your hosting environment variables and redeploy.",
+          requiresPaidKey: false
+        });
       }
       console.log(`[ImageGen] Generating image for prompt: "${prompt.slice(0, 80)}..."`);
       const imageModels = ["gemini-3.1-flash-lite-image", "gemini-3.1-flash-image"];
@@ -1302,7 +1327,11 @@ async function startServer() {
       const { text, memories, includeAudio, personalityMode, voiceName, conversationHistory: clientHistory } = req.body;
       const ai = getAIClient();
       if (!ai) {
-        return res.status(500).json({ error: "GEMINI_API_KEY is not configured." });
+        return res.status(200).json({
+          text: "GEMINI_API_KEY is not configured on this server yet. Please add GEMINI_API_KEY to your Render or backend Environment Variables and restart the service.",
+          audio: null,
+          requiresApiKey: true
+        });
       }
       let userMems = [];
       if (uid) {
@@ -1330,13 +1359,18 @@ async function startServer() {
       const fullInstruction = BASE_ZOYA_SYSTEM_INSTRUCTION + getPersonalityInstruction(personalityMode) + getMemoryContextPromptForUser(userMems);
       let contents = text || "Hey";
       if (Array.isArray(clientHistory) && clientHistory.length > 0) {
-        contents = [
-          ...clientHistory.slice(-10).map((h) => ({
-            role: h.sender === "user" ? "user" : "model",
-            parts: [{ text: h.text }]
-          })),
-          { role: "user", parts: [{ text: text || "Hey" }] }
-        ];
+        const sanitizedHistory = clientHistory.filter(
+          (h) => h && typeof h.text === "string" && h.text.trim().length > 0 && !h.text.startsWith("Connection glitch:")
+        ).slice(-10).map((h) => ({
+          role: h.sender === "user" ? "user" : "model",
+          parts: [{ text: h.text.trim().slice(0, 2e3) }]
+        }));
+        if (sanitizedHistory.length > 0) {
+          contents = [
+            ...sanitizedHistory,
+            { role: "user", parts: [{ text: text || "Hey" }] }
+          ];
+        }
       }
       const response = await generateWithFallback(ai, contents, fullInstruction, false);
       const responseText = cleanSpokenText(response.text || "I'm here\u2014what's on your mind?");

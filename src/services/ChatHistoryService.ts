@@ -51,14 +51,25 @@ class ChatHistoryService {
   }
 
   private saveToStorage(convs: Conversation[]) {
+    this.conversations = convs;
     try {
-      this.conversations = convs;
       localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(convs));
       scheduleNativeBackupSync();
-      this.notify();
     } catch (e) {
-      console.warn('[ChatHistoryService] Storage save error:', e);
+      // If base64 audio clips exceed localStorage quota, preserve all text history cleanly
+      try {
+        const textOnly = convs.map((c) => ({
+          ...c,
+          messages: c.messages.map(({ audioBase64: _audio, ...rest }) => rest)
+        }));
+        this.conversations = textOnly;
+        localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(textOnly));
+        scheduleNativeBackupSync();
+      } catch (retryErr) {
+        console.warn('[ChatHistoryService] Storage save error:', retryErr);
+      }
     }
+    this.notify();
   }
 
   public async syncWithServer(): Promise<Conversation[]> {

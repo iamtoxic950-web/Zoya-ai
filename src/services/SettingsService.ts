@@ -4,7 +4,7 @@ import { scheduleNativeBackupSync } from './LocalDeviceStorage';
 const SETTINGS_STORAGE_KEY = 'zoya_settings_v3';
 
 const DEFAULT_SETTINGS: UserSettings = {
-  voiceName: 'Sulafat',
+  voiceName: 'Orus',
   autoSpeakChat: false,
   personalityMode: 'Default Zoya',
   responseStyle: 'balanced',
@@ -26,10 +26,10 @@ class SettingsService {
       const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        const migrated = localStorage.getItem('nec_voice_v4_migrated');
-        if (!migrated && parsed?.voiceName === 'Zephyr') {
-          parsed.voiceName = 'Sulafat';
-          localStorage.setItem('nec_voice_v4_migrated', '1');
+        const jarvisMigrated = localStorage.getItem('nec_voice_v5_jarvis_migrated');
+        if (!jarvisMigrated) {
+          parsed.voiceName = 'Orus';
+          localStorage.setItem('nec_voice_v5_jarvis_migrated', '1');
           localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, ...parsed }));
         }
         this.currentSettings = { ...DEFAULT_SETTINGS, ...parsed };
