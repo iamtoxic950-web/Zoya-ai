@@ -40,7 +40,7 @@ import {
   MacroDroidStatus,
   StorageStatus
 } from '../../services/ZoyaNativeBridge';
-import { getApiBaseUrl, setApiBaseUrl, isAiStudioPreviewHost } from '../../config/api';
+import { getApiBaseUrl, setApiBaseUrl, isAiStudioPreviewHost, probeBackendHealth, normalizeApiBaseUrl } from '../../config/api';
 
 interface SettingsViewProps {
   onBackToVoice: () => void;
@@ -77,6 +77,8 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
   const [showMacroGuide, setShowMacroGuide] = useState(false);
   const [customApiUrl, setCustomApiUrl] = useState(getApiBaseUrl());
   const [isApiUrlEditing, setIsApiUrlEditing] = useState(false);
+  const [isTestingApi, setIsTestingApi] = useState(false);
+  const [apiHealthNote, setApiHealthNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const deviceId = getLocalDeviceId();
 
@@ -659,33 +661,62 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
                   <Globe className="w-3.5 h-3.5 text-white/75" />
                   <span>Server URL</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsApiUrlEditing((v) => !v)}
-                  className="text-[11px] text-white/75 hover:text-white underline cursor-pointer"
-                >
-                  {isApiUrlEditing ? 'Done' : 'Change'}
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={isTestingApi}
+                    onClick={async () => {
+                      setIsTestingApi(true);
+                      setApiHealthNote(null);
+                      const probeTarget = isApiUrlEditing ? customApiUrl : getApiBaseUrl();
+                      const res = await probeBackendHealth(probeTarget || undefined, 6000);
+                      setApiHealthNote({ ok: res.ok && res.geminiConfigured, text: res.reason });
+                      setIsTestingApi(false);
+                    }}
+                    className="text-[11px] text-white/75 hover:text-white underline cursor-pointer disabled:opacity-45"
+                  >
+                    {isTestingApi ? 'Testing...' : 'Test'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsApiUrlEditing((v) => !v)}
+                    className="text-[11px] text-white/75 hover:text-white underline cursor-pointer"
+                  >
+                    {isApiUrlEditing ? 'Done' : 'Change'}
+                  </button>
+                </div>
               </div>
               <div className="text-[11px] text-white/45 truncate">
                 {isAiStudioPreviewHost()
                   ? 'AI Studio server (active in preview)'
-                  : customApiUrl || 'Same-origin server'}
+                  : customApiUrl || getApiBaseUrl() || 'Same-origin server'}
               </div>
+              {apiHealthNote && (
+                <div
+                  className={`text-[11px] leading-snug ${
+                    apiHealthNote.ok ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  {apiHealthNote.text}
+                </div>
+              )}
               {isApiUrlEditing && (
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
                   <input
                     type="url"
                     value={customApiUrl}
                     onChange={(e) => setCustomApiUrl(e.target.value)}
-                    placeholder="https://your-nec-server.onrender.com"
+                    placeholder="https://zoya-ai.onrender.com"
                     className="w-full bg-black/40 border border-white/[0.16] rounded-xl px-3 py-2 text-[12px] text-white focus:outline-none focus:border-white/45"
                   />
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
-                        setApiBaseUrl(customApiUrl);
+                        const normalized = normalizeApiBaseUrl(customApiUrl);
+                        setApiBaseUrl(normalized || null);
+                        setCustomApiUrl(getApiBaseUrl());
+                        setApiHealthNote(null);
                         setIsApiUrlEditing(false);
                         showToast('Server URL saved');
                       }}
@@ -696,8 +727,9 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
                     <button
                       type="button"
                       onClick={() => {
-                        setCustomApiUrl('');
                         setApiBaseUrl(null);
+                        setCustomApiUrl(getApiBaseUrl());
+                        setApiHealthNote(null);
                         setIsApiUrlEditing(false);
                         showToast('Server URL reset');
                       }}

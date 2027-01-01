@@ -15,7 +15,7 @@ import { chatHistoryService } from '../../services/ChatHistoryService';
 import { settingsService } from '../../services/SettingsService';
 import { memoryService } from '../../services/MemoryService';
 import { getLocalDeviceId } from '../../services/LocalDeviceStorage';
-import { getApiEndpoint } from '../../config/api';
+import { getApiEndpoint, probeBackendHealth, getApiConfigDiagnostics } from '../../config/api';
 import { screenPointerController } from '../../services/ScreenPointerController';
 import { zoyaAndroid } from '../../services/ZoyaAndroidService';
 
@@ -93,8 +93,13 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
       conversationHistory: historyPayload
     });
 
-    const sendChatRequest = () =>
-      fetch(getApiEndpoint('/api/chat'), {
+    const chatEndpoint = getApiEndpoint('/api/chat');
+    const sendChatRequest = () => {
+      console.info('[ChatView][ZoyaNet] Dispatching POST /api/chat', {
+        endpoint: chatEndpoint,
+        diagnostics: getApiConfigDiagnostics()
+      });
+      return fetch(chatEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -102,29 +107,53 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
         },
         body: requestBody
       });
+    };
 
     try {
-      // 2. Fetch reply from API with one automatic retry on transient server restart/5xx glitches
+      // 2. Fetch reply from API with one automatic retry on transient 5xx/cold-start glitches
       let response = await sendChatRequest();
-      if ([500, 502, 503, 504].includes(response.status)) {
+      if ([500, 502, 504].includes(response.status)) {
         await new Promise((r) => setTimeout(r, 1200));
         response = await sendChatRequest();
       }
 
-      if (!response.ok) {
-        let serverDetail = '';
-        try {
-          const errJson = await response.json();
-          if (typeof errJson?.error === 'string' && errJson.error.trim()) {
-            serverDetail = errJson.error.trim();
-          }
-        } catch {
-          // Ignore non-JSON error body
-        }
-        throw new Error(serverDetail || `Temporary server error (${response.status})`);
+      const rawText = await response.text();
+      let parsedBody: any = null;
+      try {
+        parsedBody = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        parsedBody = null;
       }
 
-      const data = await response.json();
+      if (!response.ok) {
+        const renderRouting = response.headers.get('x-render-routing') || '';
+        const isRenderSuspended =
+          response.status === 503 && (renderRouting.includes('suspend') || /service suspended/i.test(rawText));
+        const serverDetail =
+          typeof parsedBody?.error === 'string' && parsedBody.error.trim()
+            ? parsedBody.error.trim()
+            : isRenderSuspended
+            ? `Backend service (${chatEndpoint}) returned HTTP 503 (Service Suspended). Resume/redeploy Render or update Server URL in Settings.`
+            : '';
+        console.error('[ChatView][ZoyaNet] HTTP failure:', {
+          endpoint: chatEndpoint,
+          status: response.status,
+          renderRouting,
+          bodySnippet: rawText.slice(0, 180)
+        });
+        throw new Error(serverDetail || `Backend returned HTTP ${response.status} (${chatEndpoint})`);
+      }
+
+      if (!parsedBody || typeof parsedBody !== 'object') {
+        console.error('[ChatView][ZoyaNet] Invalid non-JSON response:', {
+          endpoint: chatEndpoint,
+          status: response.status,
+          bodySnippet: rawText.slice(0, 180)
+        });
+        throw new Error(`Invalid non-JSON response from ${chatEndpoint}. Verify Server URL in Settings.`);
+      }
+
+      const data = parsedBody;
       const replyText = data.text || "I'm with you—let's keep going.";
 
       // 3. Add reply to conversation
@@ -157,10 +186,18 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
         playBase64Audio(data.audio, updated.messages[updated.messages.length - 1].id);
       }
     } catch (err: any) {
-      console.warn('[ChatView] Request notice:', err?.message || err);
+      console.error('[ChatView][ZoyaNet] Request failed:', {
+        endpoint: chatEndpoint,
+        error: err?.message || err
+      });
+      let diagnosticDetail = err?.message || 'Network request failed.';
+      if (/failed to fetch|networkerror|load failed|abort/i.test(diagnosticDetail)) {
+        const health = await probeBackendHealth(undefined, 4500);
+        diagnosticDetail = health.reason;
+      }
       await chatHistoryService.addMessage(conversation.id, {
         sender: 'zoya',
-        text: `Unable to reach the assistant right now. ${err?.message || 'Please try again in a moment.'}`
+        text: `Unable to reach the assistant right now. ${diagnosticDetail}`
       });
     } finally {
       setIsLoading(false);

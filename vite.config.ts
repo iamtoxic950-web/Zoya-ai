@@ -1,11 +1,21 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ mode, command }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  const viteApiUrl = (process.env.VITE_API_URL || env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+
+  if (command === 'build') {
+    console.info(`[Vite Build] VITE_API_URL = ${viteApiUrl || '(unset; web uses same-origin, Android APK defaults to https://zoya-ai.onrender.com)'}`);
+  }
+
   return {
     plugins: [react(), tailwindcss()],
+    define: {
+      'import.meta.env.VITE_API_URL': JSON.stringify(viteApiUrl)
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

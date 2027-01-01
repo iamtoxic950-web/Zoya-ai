@@ -4,7 +4,7 @@ import { memoryService } from './MemoryService';
 import { settingsService } from './SettingsService';
 import { getAudioContext, unlockAudioContext } from '../utils/sfx';
 import { getLocalDeviceId } from './LocalDeviceStorage';
-import { getLiveWebSocketUrl, getApiEndpoint } from '../config/api';
+import { getLiveWebSocketUrl, getApiEndpoint, probeBackendHealth, getApiConfigDiagnostics } from '../config/api';
 import { ZoyaNativeBridge, isNativeAndroid } from './ZoyaNativeBridge';
 
 type StartupSequenceState = 'IDLE' | 'INITIALIZING' | 'DISPATCHED' | 'PLAYING' | 'COMPLETED';
@@ -90,6 +90,7 @@ export class GeminiLiveSession {
   private micRequestPromise: Promise<boolean> | null = null;
   private reconnectAttempts = 0;
   private isReconnecting = false;
+  private hasOpenedSocketInSession = false;
 
   private inputAudioCtx: AudioContext | null = null;
   private stream: MediaStream | null = null;
@@ -903,7 +904,7 @@ export class GeminiLiveSession {
    * Safe automatic reconnection handler with exponential backoff and loop prevention.
    * Cleans up stale turn/audio state before re-establishing connection.
    */
-  private handleUnexpectedDisconnectAndReconnect() {
+  private handleUnexpectedDisconnectAndReconnect(failureDetail?: string) {
     if (!this.isCurrentSession() || this.isDestroyed) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
@@ -924,8 +925,58 @@ export class GeminiLiveSession {
     this.clearThinkingSafetyWatchdog();
     this.cleanupWebSocket();
 
+    // If the socket has never opened yet (e.g. Render 503 Service Suspended or unreachable host),
+    // probe /api/health and avoid keeping the screen stuck on "Connecting" for 22+ seconds.
+    if (!this.hasOpenedSocketInSession) {
+      this.isReconnecting = true;
+      const expectedSessionId = this.sessionId;
+      probeBackendHealth(undefined, 4500)
+        .then((health) => {
+          this.isReconnecting = false;
+          if (!this.isCurrentSession() || this.sessionId !== expectedSessionId || this.isDestroyed) {
+            return;
+          }
+          const resolvedMsg = !health.ok
+            ? health.reason
+            : failureDetail || `WebSocket connection to ${health.wsUrl} failed after health check succeeded.`;
+
+          // Fail immediately on terminal HTTP statuses (503 suspended, 404, 401, 403, localhost-on-APK)
+          if (!health.ok && (health.status === 503 || (health.status >= 400 && health.status < 500) || this.reconnectAttempts >= 1)) {
+            console.error('[VoiceWS][ZoyaNet] Terminal initial handshake failure:', resolvedMsg);
+            this.failSessionWithError(resolvedMsg);
+            return;
+          }
+
+          if (this.reconnectAttempts >= 1) {
+            console.error('[VoiceWS][ZoyaNet] Connection failed after retry:', resolvedMsg);
+            this.failSessionWithError(resolvedMsg);
+            return;
+          }
+
+          this.isReconnecting = true;
+          this.reconnectAttempts += 1;
+          this.setAuthoritativeState('CONNECTING');
+          console.warn('[VoiceWS][ZoyaNet] Retrying initial WebSocket connect once in 1500ms:', resolvedMsg);
+          this.wsReconnectTimer = setTimeout(() => {
+            this.wsReconnectTimer = null;
+            this.isReconnecting = false;
+            if (!this.isCurrentSession() || this.sessionId !== expectedSessionId || this.isDestroyed) {
+              return;
+            }
+            this.openWebSocketConnection().catch(() => {});
+          }, 1500);
+        })
+        .catch(() => {
+          this.isReconnecting = false;
+          if (this.isCurrentSession() && this.sessionId === expectedSessionId && !this.isDestroyed) {
+            this.failSessionWithError(failureDetail || 'Unable to connect to voice server. Check Server URL in Settings.');
+          }
+        });
+      return;
+    }
+
     if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-      this.failSessionWithError('Server unreachable right now. Check connection or Server URL in Settings.');
+      this.failSessionWithError(failureDetail || 'Server unreachable right now. Check connection or Server URL in Settings.');
       return;
     }
 
@@ -963,6 +1014,11 @@ export class GeminiLiveSession {
 
       try {
         const wsUrl = getLiveWebSocketUrl();
+        console.info('[VoiceWS][ZoyaNet] Opening WebSocket:', {
+          wsUrl,
+          attempt: this.reconnectAttempts + 1,
+          diagnostics: getApiConfigDiagnostics()
+        });
         const ws = new WebSocket(wsUrl);
         this.ws = ws;
 
@@ -976,11 +1032,15 @@ export class GeminiLiveSession {
             this.ws === ws &&
             ws.readyState === WebSocket.CONNECTING
           ) {
+            console.error('[VoiceWS][ZoyaNet] WebSocket handshake timed out:', { wsUrl });
             settle();
             try {
+              ws.onclose = null;
+              ws.onerror = null;
               ws.close();
             } catch {}
-            this.handleUnexpectedDisconnectAndReconnect();
+            this.ws = null;
+            this.handleUnexpectedDisconnectAndReconnect(`Voice server handshake timed out (${wsUrl}).`);
           }
         }, WS_CONNECT_TIMEOUT_MS);
 
@@ -1006,6 +1066,8 @@ export class GeminiLiveSession {
             return;
           }
 
+          console.info('[VoiceWS][ZoyaNet] WebSocket connected:', { wsUrl });
+          this.hasOpenedSocketInSession = true;
           this.reconnectAttempts = 0;
           this.isReconnecting = false;
           this.sessionError = null;
@@ -1221,7 +1283,17 @@ export class GeminiLiveSession {
           }
         };
 
-        ws.onclose = () => {
+        ws.onclose = (event) => {
+          if (this.wsConnectTimeoutTimer) {
+            clearTimeout(this.wsConnectTimeoutTimer);
+            this.wsConnectTimeoutTimer = null;
+          }
+          console.warn('[VoiceWS][ZoyaNet] WebSocket closed:', {
+            wsUrl,
+            code: event?.code,
+            reason: event?.reason || '(no reason)',
+            wasClean: event?.wasClean
+          });
           settle();
           if (
             this.isCurrentSession() &&
@@ -1231,20 +1303,24 @@ export class GeminiLiveSession {
             !this.isDestroyed
           ) {
             this.ws = null;
-            this.handleUnexpectedDisconnectAndReconnect();
+            this.handleUnexpectedDisconnectAndReconnect(
+              event?.reason ? `WebSocket closed (${event.code}): ${event.reason}` : undefined
+            );
           }
         };
 
-        ws.onerror = () => {
+        ws.onerror = (errEvent) => {
+          console.error('[VoiceWS][ZoyaNet] WebSocket error:', { wsUrl, errEvent });
           settle();
         };
       } catch (err: any) {
+        console.error('[VoiceWS][ZoyaNet] WebSocket construction failed:', err?.message || err);
         if (this.isAwaitingStartupGreeting()) {
           globalStartupSequenceState = 'COMPLETED';
         }
         settle();
         if (this.isCurrentSession() && this.sessionId === expectedSessionId) {
-          this.handleUnexpectedDisconnectAndReconnect();
+          this.handleUnexpectedDisconnectAndReconnect(err?.message);
         }
       }
     });
@@ -1268,6 +1344,7 @@ export class GeminiLiveSession {
         }
         this.sessionError = null;
         this.reconnectAttempts = 0;
+        this.hasOpenedSocketInSession = false;
         this.setAuthoritativeState('CONNECTING');
         this.initialize();
 
@@ -1677,8 +1754,10 @@ export class GeminiLiveSession {
       'X-Zoya-Device-Id': getLocalDeviceId()
     };
 
+    const chatEndpoint = getApiEndpoint('/api/chat');
     const currentSettings = settingsService.getSettings();
-    fetch(getApiEndpoint('/api/chat'), {
+    console.info('[VoiceREST][ZoyaNet] Using REST fallback POST /api/chat:', { chatEndpoint });
+    fetch(chatEndpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -1689,7 +1768,13 @@ export class GeminiLiveSession {
         includeAudio: true
       })
     })
-      .then(res => res.json())
+      .then(async (res) => {
+        const raw = await res.text();
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} from ${chatEndpoint}`);
+        }
+        return JSON.parse(raw);
+      })
       .then(data => {
         if (
           !this.isCurrentSession() ||
@@ -1738,7 +1823,8 @@ export class GeminiLiveSession {
           this.setAuthoritativeState(this.getReadyListeningOrIdleState());
         }
       })
-      .catch(() => {
+      .catch((err) => {
+        console.warn('[VoiceREST][ZoyaNet] REST fallback failed:', err?.message || err);
         this.clearThinkingSafetyWatchdog();
         if (this.isCurrentSession() && this.sessionId === expectedSessionId && this.activeClientTurnId === expectedTurnId) {
           if (this.isSocketOpen()) {

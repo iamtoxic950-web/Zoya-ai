@@ -1171,16 +1171,20 @@ function cleanSpokenText(raw) {
 }
 async function startServer() {
   const app = (0, import_express.default)();
+  app.set("trust proxy", 1);
   app.use((req, res, next) => {
     const origin = req.headers.origin;
     if (origin) {
       res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Credentials", "true");
       res.setHeader("Vary", "Origin");
     } else {
       res.setHeader("Access-Control-Allow-Origin", "*");
     }
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Zoya-Device-Id");
+    res.setHeader("Access-Control-Max-Age", "86400");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     if (req.method === "OPTIONS") {
       return res.sendStatus(204);
     }
@@ -1198,14 +1202,19 @@ async function startServer() {
     }).catch(() => {
     });
   }
-  app.get("/api/health", (_req, res) => {
+  const healthHandler = (_req, res) => {
     res.json({
       status: "ok",
       geminiConfigured: Boolean(resolveGeminiApiKey()),
+      firebaseAdminConfigured: Boolean(firebaseAdminApp),
       defaultVoice: DEFAULT_TTS_VOICE,
+      uptimeSec: Math.round(process.uptime()),
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
-  });
+  };
+  app.get("/api/health", healthHandler);
+  app.get("/health", healthHandler);
+  app.get("/healthz", healthHandler);
   app.get("/api/memories", verifyFirebaseToken, async (req, res) => {
     try {
       const memories = await getUserMemories(req.uid);
@@ -1453,9 +1462,13 @@ async function startServer() {
         wss.handleUpgrade(request, socket, head, (ws) => {
           wss.emit("connection", ws, request);
         });
+      } else {
+        console.warn("[WebSocket Upgrade Rejected] Unknown path:", parsedUrl.pathname);
+        socket.destroy();
       }
     } catch (e) {
       console.error("[WebSocket Upgrade Error]", e);
+      socket.destroy();
     }
   });
   wss.on("connection", (clientWs) => {
@@ -1982,13 +1995,16 @@ Respond in strict JSON format only.`;
     app.use(vite.middlewares);
   } else {
     const distPath = import_path.default.join(process.cwd(), "dist");
+    app.use("/api/*", (req, res) => {
+      res.status(404).json({ error: `API endpoint not found: ${req.originalUrl}` });
+    });
     app.use(import_express.default.static(distPath));
     app.get("*", (req, res) => {
       res.sendFile(import_path.default.join(distPath, "index.html"));
     });
   }
   server.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server running on port ${PORT}`);
+    console.log(`Server running on http://0.0.0.0:${PORT} (Gemini configured: ${Boolean(resolveGeminiApiKey())})`);
   });
 }
 startServer();
