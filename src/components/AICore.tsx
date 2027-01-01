@@ -70,7 +70,7 @@ float fbm(vec3 p) {
 }
 `;
 
-// Shared displacement function evaluated in vertex shader with finite-difference normal rebuild
+// Ultra-smooth low-frequency harmonic liquid motion (keeps outer silhouette crystal-clear & round)
 const planetDisplacementGLSL = /* glsl */ `
 float getDisplacement(
   vec3 dir,
@@ -85,30 +85,27 @@ float getDisplacement(
   float mid,
   float treble
 ) {
-  // 1. Calm planetary breath (Idle / Standby)
-  float idleWave = (sin(dir.y * 2.2 + t * 0.45) * 0.5 + snoise(dir * 1.3 + t * 0.14) * 0.5) * 0.014;
+  // 1. Calm planetary breath (Idle / Standby) — nearly perfect round sphere
+  float idleWave = sin(dir.y * 1.7 + t * 0.48) * 0.006
+                 + snoise(dir * 0.85 + vec3(0.0, t * 0.12, 0.0)) * 0.005;
 
-  // 2. Listening: gentle concentric bubble ripples radiating like soundwaves on still water
-  float listenRing1 = sin(length(dir.xy) * 6.5 - t * 3.1) * 0.5;
-  float listenRing2 = cos(dir.z * 5.0 - t * 2.2) * 0.35;
-  float listenBubble = snoise(dir * 2.1 + vec3(0.0, t * 0.55, 0.0)) * 0.65;
-  float listenWave = (listenRing1 + listenRing2 + listenBubble) * (0.042 + amp * 0.11);
+  // 2. Listening: gentle smooth concentric ripple swell (zero sharp bumps)
+  float listenWave = (sin(dir.y * 2.4 - t * 2.2) * 0.5 + snoise(dir * 0.95 + vec3(0.0, t * 0.4, 0.0)) * 0.5)
+                   * (0.012 + amp * 0.028);
 
-  // 3. Thinking: smooth rotating harmonic bubble lobes shifting mass deliberately
-  float thinkLobe1 = sin(dir.x * 2.8 + t * 1.65) * cos(dir.y * 2.6 - t * 1.25);
-  float thinkLobe2 = sin(dir.z * 3.2 + t * 1.15) * 0.65;
-  float thinkSwirl = snoise(dir * 1.75 + vec3(sin(t * 0.55) * 0.9, cos(t * 0.45) * 0.9, t * 0.38));
-  float thinkWave = (thinkLobe1 * 0.55 + thinkLobe2 * 0.45 + thinkSwirl * 0.6) * 0.095;
+  // 3. Thinking: slow sculpted liquid breathing lobes
+  float thinkWave = (sin(dir.x * 1.9 + t * 1.1) * cos(dir.y * 1.8 - t * 0.9) * 0.55
+                  + snoise(dir * 0.9 + vec3(sin(t * 0.45) * 0.6, cos(t * 0.35) * 0.6, t * 0.25)) * 0.45)
+                  * 0.028;
 
-  // 4. Speaking / Responding: expressive layered liquid bubble waves reactive to vocal spectrum
-  float speakSwell = snoise(dir * 1.8 + vec3(0.0, t * 1.2, -t * 0.85)) * (0.065 + bass * 0.18 + amp * 0.09);
-  float speakBubbles = snoise(dir * 3.35 - vec3(t * 1.5, -t * 1.1, t * 0.7)) * (0.032 + mid * 0.11);
-  float speakWave = sin(dir.y * 7.0 - t * 4.4) * (0.015 + mid * 0.045)
-                  + sin(dir.x * 5.2 + dir.z * 4.8 + t * 3.6) * (0.012 + treble * 0.036);
-  float speakTotal = speakSwell + speakBubbles + speakWave;
+  // 4. Speaking: silky smooth voice-reactive liquid pearl swell (max ~0.055 so sphere stays crystal round)
+  float speakPrimary = snoise(dir * 0.92 + vec3(0.0, t * 0.85, -t * 0.55)) * (0.016 + bass * 0.032 + amp * 0.016);
+  float speakSecondary = sin(dir.y * 2.6 - t * 2.8) * (0.006 + mid * 0.014)
+                       + sin(dir.x * 2.1 + dir.z * 2.0 + t * 2.2) * (0.004 + treble * 0.009);
+  float speakTotal = clamp(speakPrimary + speakSecondary, -0.058, 0.058);
 
-  // 5. Connecting / Interrupted: clean single-crest transitional breathing wave
-  float pulseWave = sin(dir.y * 3.8 - t * 2.8) * 0.055 + snoise(dir * 1.6 + t * 0.7) * 0.032;
+  // 5. Connecting / Interrupted: smooth breathing transition
+  float pulseWave = sin(dir.y * 2.0 - t * 2.1) * 0.016 + snoise(dir * 0.9 + t * 0.45) * 0.01;
 
   return idleWave * idleW
        + listenWave * listenW
@@ -136,7 +133,7 @@ uniform float uTreble;
 varying vec3 vObjPos;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
-varying vec3 vViewNormal;
+varying vec3 vGeoWorldNormal;
 varying float vDisp;
 
 void main() {
@@ -148,32 +145,19 @@ void main() {
     uAmp, uBass, uMid, uTreble
   );
 
-  // Build orthonormal tangent frame on the sphere for accurate perturbed normal
-  vec3 refAxis = abs(dir.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+  // Lightweight singularity-free 3-sample tangent finite difference for silky smooth normals
+  float eps = 0.035;
+  vec3 refAxis = abs(dir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
   vec3 tangent = normalize(cross(refAxis, dir));
   vec3 bitangent = normalize(cross(dir, tangent));
 
-  float eps = 0.035;
-  vec3 dT = normalize(dir + tangent * eps);
-  vec3 dB = normalize(dir + bitangent * eps);
+  float dT = getDisplacement(normalize(dir + tangent * eps), uTime, uIdleW, uListenW, uThinkW, uSpeakW, uPulseW, uAmp, uBass, uMid, uTreble) - disp;
+  float dB = getDisplacement(normalize(dir + bitangent * eps), uTime, uIdleW, uListenW, uThinkW, uSpeakW, uPulseW, uAmp, uBass, uMid, uTreble) - disp;
 
-  float dispT = getDisplacement(
-    dT, uTime, uIdleW, uListenW, uThinkW, uSpeakW, uPulseW,
-    uAmp, uBass, uMid, uTreble
-  );
-  float dispB = getDisplacement(
-    dB, uTime, uIdleW, uListenW, uThinkW, uSpeakW, uPulseW,
-    uAmp, uBass, uMid, uTreble
-  );
+  vec3 tangentGrad = (tangent * (dT / eps) + bitangent * (dB / eps));
+  vec3 displacedNormal = normalize(dir - (tangentGrad / max(radius + disp, 0.1)) * 0.72);
 
   vec3 posC = dir * (radius + disp);
-  vec3 posT = dT * (radius + dispT);
-  vec3 posB = dB * (radius + dispB);
-
-  vec3 displacedNormal = normalize(cross(posT - posC, posB - posC));
-  if (dot(displacedNormal, dir) < 0.0) {
-    displacedNormal = -displacedNormal;
-  }
 
   vObjPos = dir;
   vDisp = disp;
@@ -181,7 +165,8 @@ void main() {
   vec4 worldPosition = modelMatrix * vec4(posC, 1.0);
   vWorldPos = worldPosition.xyz;
   vWorldNormal = normalize(mat3(modelMatrix) * displacedNormal);
-  vViewNormal = normalize(normalMatrix * displacedNormal);
+  // Pure sphere normal guarantees razor-sharp, hole-free optical edge AA
+  vGeoWorldNormal = normalize(mat3(modelMatrix) * dir);
 
   gl_Position = projectionMatrix * viewMatrix * worldPosition;
 }
@@ -200,16 +185,17 @@ uniform float uErrorW;
 varying vec3 vObjPos;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
-varying vec3 vViewNormal;
+varying vec3 vGeoWorldNormal;
 varying float vDisp;
 
 void main() {
-  // Ultra-smooth liquid-pearl / frosted-opal currents
+  // Crystal-clear frosted liquid-pearl / ChatGPT-Gemini glass orb shading
   vec3 N = normalize(vWorldNormal);
+  vec3 GN = normalize(vGeoWorldNormal);
   vec3 V = normalize(cameraPosition - vWorldPos);
 
-  float flowT = uTime * 0.14;
-  float rotA = uTime * 0.032;
+  float flowT = uTime * 0.16;
+  float rotA = uTime * 0.035;
   float ca = cos(rotA);
   float sa = sin(rotA);
   vec3 texDir = vec3(
@@ -218,91 +204,76 @@ void main() {
     vObjPos.x * sa + vObjPos.z * ca
   );
 
-  // Domain-warped silky pearl internal currents (no rocky gray spots)
+  // Silky domain-warped internal currents (evaluated per-pixel for razor 4K clarity)
   vec3 warp = vec3(
-    snoise(texDir * 1.15 + vec3(flowT, 0.0, -flowT * 0.7)),
-    snoise(texDir * 1.15 + vec3(0.0, -flowT * 0.8, flowT)),
-    snoise(texDir * 1.15 + vec3(-flowT * 0.6, flowT * 0.5, 0.0))
+    snoise(texDir * 1.1 + vec3(flowT, 0.0, -flowT * 0.65)),
+    snoise(texDir * 1.1 + vec3(0.0, -flowT * 0.75, flowT * 0.85)),
+    snoise(texDir * 1.1 + vec3(-flowT * 0.55, flowT * 0.5, 0.0))
   );
-  float silk1 = fbm(texDir * 1.35 + warp * 0.55 + vec3(0.0, flowT * 0.25, 0.0));
-  float silk2 = fbm(texDir * 2.1 - warp * 0.35 - vec3(flowT * 0.2, 0.0, 0.0));
-  float internalFlow = smoothstep(-0.62, 0.68, silk1 * 0.65 + silk2 * 0.35);
+  float silk1 = fbm(texDir * 1.25 + warp * 0.62 + vec3(0.0, flowT * 0.25, 0.0));
+  float silk2 = snoise(texDir * 2.0 - warp * 0.42 - vec3(flowT * 0.18, 0.0, 0.0));
+  float internalFlow = smoothstep(-0.6, 0.68, silk1 * 0.68 + silk2 * 0.32);
 
-  // Ultra-clean permanent pure-white & soft platinum pearl palette
-  vec3 coreShade    = vec3(0.56, 0.58, 0.62);
-  vec3 midPearl     = vec3(0.86, 0.875, 0.90);
+  // Luminous sculpted pearl palette (rich depth + velvety bright whites, zero muddy foil creases)
+  vec3 deepPlatinum = vec3(0.42, 0.45, 0.50);
+  vec3 midPearl     = vec3(0.84, 0.86, 0.90);
   vec3 pureWhite    = vec3(0.99, 0.995, 1.0);
-  vec3 albedo = mix(coreShade, midPearl, smoothstep(0.0, 0.55, internalFlow));
-  albedo = mix(albedo, pureWhite, smoothstep(0.42, 0.96, internalFlow));
+  vec3 albedo = mix(deepPlatinum, midPearl, smoothstep(0.0, 0.56, internalFlow));
+  albedo = mix(albedo, pureWhite, smoothstep(0.48, 0.96, internalFlow));
 
-  // Soft studio key sunlight + gentle cool fill for cinematic ChatGPT/Gemini dimensionality
-  vec3 keyLight = normalize(vec3(0.58, 0.52, 0.63));
+  // Soft studio key light + gentle cool subsurface fill
+  vec3 keyLight = normalize(vec3(0.55, 0.56, 0.62));
   float ndl = dot(N, keyLight);
-  // Wrap diffuse creates smooth frosted-glass subsurface scatter across the terminator
-  float wrapDiffuse = clamp((ndl + 0.55) / 1.55, 0.0, 1.0);
-  wrapDiffuse = smoothstep(0.0, 1.0, wrapDiffuse);
-  float sss = pow(clamp(dot(-V, keyLight) * 0.5 + 0.5, 0.0, 1.0), 2.0) * 0.14;
+  float wrapDiffuse = smoothstep(0.0, 1.0, clamp((ndl + 0.58) / 1.58, 0.0, 1.0));
+  float sss = pow(clamp(dot(-V, keyLight) * 0.5 + 0.5, 0.0, 1.0), 2.2) * 0.12;
 
-  // Soft secondary rim bounce from opposite bottom-left hemisphere
-  vec3 bounceLight = normalize(vec3(-0.72, -0.45, 0.52));
-  float bounce = pow(max(dot(N, bounceLight), 0.0), 1.6) * 0.22;
+  // Opposite hemisphere studio softbox bounce
+  vec3 bounceLight = normalize(vec3(-0.7, -0.42, 0.58));
+  float bounce = pow(max(dot(N, bounceLight), 0.0), 1.8) * 0.24;
 
-  // Silk-soft liquid specular lobe sweeping smoothly over active bubble crests
+  // Glassy clearcoat specular highlights for crisp luxury polish
   vec3 H = normalize(keyLight + V);
-  float specBroad = pow(max(dot(N, H), 0.0), 14.0) * (0.20 + 0.18 * (uSpeakW + uListenW + uThinkW));
-  float specCrisp = pow(max(dot(N, H), 0.0), 48.0) * (0.22 + 0.24 * (uSpeakW + uListenW + uThinkW));
+  float specBroad = pow(max(dot(N, H), 0.0), 16.0) * (0.18 + 0.12 * (uSpeakW + uListenW + uThinkW));
+  float specCrisp = pow(max(dot(N, H), 0.0), 84.0) * (0.34 + 0.18 * (uSpeakW + uListenW + uThinkW));
 
-  // Multi-layered optical Fresnel scatter (frosted glass pearl limb)
-  float ndv = clamp(max(dot(N, V), 0.0), 0.0, 1.0);
-  float innerRim = pow(1.0 - ndv, 1.65);
-  float outerFresnel = pow(1.0 - ndv, 3.2);
-  float edgeSheen = pow(1.0 - ndv, 5.2);
+  // Optical Fresnel rim driven by smooth geometric normal for a crystal-clear round border
+  float ndv = clamp(max(dot(GN, V), 0.0), 0.0, 1.0);
+  float innerRim = pow(1.0 - ndv, 2.0);
+  float crispLimb = pow(1.0 - ndv, 4.4);
+  float razorEdge = pow(1.0 - ndv, 9.5);
 
-  // Subtle pearlescent wave-crest lift during listening/thinking/speaking
-  float crestGlow = smoothstep(0.012, 0.13, vDisp) * (0.20 + uAmp * 0.34);
+  float crestGlow = smoothstep(0.008, 0.052, vDisp) * (0.12 + uAmp * 0.18);
 
-  // Compose silky sculptural luminance
-  float deepFloor = 0.13;
-  vec3 litSurface = albedo * (deepFloor + wrapDiffuse * 0.72 + sss + bounce);
+  vec3 litSurface = albedo * (0.18 + wrapDiffuse * 0.68 + sss + bounce);
   litSurface += vec3(0.98, 0.99, 1.0) * specBroad;
   litSurface += vec3(1.0) * specCrisp;
-  litSurface += vec3(0.94, 0.96, 0.99) * innerRim * (0.26 + uListenW * 0.14 + uThinkW * 0.12);
-  litSurface += vec3(1.0) * outerFresnel * (0.62 + uAmp * 0.38 + uSpeakW * 0.16);
-  litSurface += vec3(1.0) * edgeSheen * (0.24 + uSpeakW * 0.14 + uListenW * 0.12);
+  litSurface += vec3(0.93, 0.955, 1.0) * innerRim * (0.24 + uListenW * 0.12 + uThinkW * 0.1);
+  litSurface += vec3(1.0) * crispLimb * (0.58 + uAmp * 0.28 + uSpeakW * 0.12);
+  litSurface += vec3(1.0) * razorEdge * 0.42;
   litSurface += vec3(1.0) * crestGlow;
 
-  // Whisper-subtle dimming pulse on connection error (stays strictly monochrome)
   float microPulse = 1.0 - uErrorW * (0.14 + 0.07 * sin(uTime * 4.2));
   litSurface *= microPulse;
 
-  // Gentle ACES-like highlight rolloff so bright whites stay velvety and crisp
+  // Velvety ACES-like highlight rolloff
   litSurface = (litSurface * (1.0 + litSurface * 0.12)) / (1.0 + litSurface * 0.28);
   litSurface = clamp(litSurface, 0.0, 1.0);
 
-  gl_FragColor = vec4(litSurface, 1.0);
+  // Sub-pixel optical silhouette anti-aliasing on pristine sphere normal -> crystal-clear rounded edge
+  float edgeAA = smoothstep(0.0, 0.048, ndv);
+  gl_FragColor = vec4(litSurface, edgeAA);
 }
 `;
 
+// Perfectly circular, zero-noise thin outer atmospheric halo hugging the planet cleanly
 const atmosphereVertexShader = /* glsl */ `
-${sharedNoiseGLSL}
-uniform float uTime;
-uniform float uAmp;
-uniform float uListenW;
-uniform float uThinkW;
-uniform float uSpeakW;
-
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
 
 void main() {
-  vec3 dir = normalize(position);
-  float subtle = snoise(dir * 1.65 + uTime * 0.45) * (0.015 + uAmp * 0.055 + uSpeakW * 0.022 + uThinkW * 0.018 + uListenW * 0.02);
-  vec3 pos = position + dir * subtle;
-
-  vec4 worldPosition = modelMatrix * vec4(pos, 1.0);
+  vec4 worldPosition = modelMatrix * vec4(position, 1.0);
   vWorldPos = worldPosition.xyz;
   vWorldNormal = normalize(mat3(modelMatrix) * normal);
-
   gl_Position = projectionMatrix * viewMatrix * worldPosition;
 }
 `;
@@ -319,15 +290,49 @@ varying vec3 vWorldPos;
 void main() {
   vec3 N = normalize(vWorldNormal);
   vec3 V = normalize(cameraPosition - vWorldPos);
-  // Soft volumetric white halo dissolving cleanly into pure obsidian space
-  float rim = clamp(0.66 - dot(-N, V), 0.0, 1.0);
-  float intensity = pow(rim, 3.8);
+  // Smooth tight radial glow fading cleanly to 0.0 well before the sphere edge (zero dark/grey bubble contour)
+  float ndv = clamp(dot(-N, V), 0.0, 1.0);
+  float glow = pow(smoothstep(0.0, 0.54, ndv), 3.4);
 
-  vec3 keyLight = normalize(vec3(0.58, 0.52, 0.63));
-  float sunBias = 0.62 + 0.38 * max(dot(N, keyLight), 0.0);
+  vec3 keyLight = normalize(vec3(0.55, 0.56, 0.62));
+  float sunBias = 0.72 + 0.28 * max(dot(N, keyLight), 0.0);
 
-  float alpha = intensity * (0.24 + uAmp * 0.22 + uSpeakW * 0.09 + uListenW * 0.08 + uThinkW * 0.06) * sunBias;
-  gl_FragColor = vec4(vec3(0.96, 0.975, 1.0), clamp(alpha, 0.0, 0.50));
+  float alpha = glow * (0.34 + uAmp * 0.16 + uSpeakW * 0.08 + uListenW * 0.06 + uThinkW * 0.05) * sunBias;
+  gl_FragColor = vec4(vec3(0.96, 0.98, 1.0), clamp(alpha, 0.0, 0.46));
+}
+`;
+
+// Ultra-thin sleek glass outer layer ring hugging right around the planet
+const outerShellVertexShader = /* glsl */ `
+varying vec3 vWorldNormal;
+varying vec3 vWorldPos;
+
+void main() {
+  vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+  vWorldPos = worldPosition.xyz;
+  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * worldPosition;
+}
+`;
+
+const outerShellFragmentShader = /* glsl */ `
+uniform float uAmp;
+uniform float uSpeakW;
+uniform float uListenW;
+uniform float uThinkW;
+
+varying vec3 vWorldNormal;
+varying vec3 vWorldPos;
+
+void main() {
+  vec3 N = normalize(vWorldNormal);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  float ndv = clamp(max(dot(N, V), 0.0), 0.0, 1.0);
+  // Whisper-thin razor-sharp luminous ring hugging the outer perimeter
+  float thinRim = pow(1.0 - ndv, 7.2);
+  float edgeAA = smoothstep(0.0, 0.065, ndv);
+  float alpha = thinRim * edgeAA * (0.42 + uAmp * 0.18 + uSpeakW * 0.1 + uListenW * 0.08 + uThinkW * 0.06);
+  gl_FragColor = vec4(vec3(0.97, 0.985, 1.0), clamp(alpha, 0.0, 0.62));
 }
 `;
 
@@ -422,8 +427,8 @@ export const AICore = React.memo(function AICore({
   analyser,
   outputAnalyser,
   toggleConnection,
-  sphereSegments = 96,
-  atmoSegments = 48,
+  sphereSegments = 192,
+  atmoSegments = 128,
   dustCount = 1200,
   reducedMotion = false
 }: AICoreProps) {
@@ -431,6 +436,7 @@ export const AICore = React.memo(function AICore({
   const groupRef = useRef<THREE.Group>(null);
   const planetRef = useRef<THREE.Mesh>(null);
   const atmoRef = useRef<THREE.Mesh>(null);
+  const outerShellRef = useRef<THREE.Mesh>(null);
   const dustRef = useRef<THREE.Points>(null);
   const ringPrimaryRef = useRef<THREE.Mesh>(null);
   const ringSecondaryRef = useRef<THREE.Mesh>(null);
@@ -455,7 +461,7 @@ export const AICore = React.memo(function AICore({
   const timeDataBuffer = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(512));
   const freqDataBuffer = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(256));
 
-  const pixelRatio = useMemo(() => Math.min(gl.getPixelRatio() || 1, 2), [gl]);
+  const pixelRatio = useMemo(() => Math.min(gl.getPixelRatio() || 1, 2.25), [gl]);
 
   // High-density sphere material for silky bubble-wave morphing
   const planetMaterial = useMemo(
@@ -476,17 +482,18 @@ export const AICore = React.memo(function AICore({
         },
         vertexShader: planetVertexShader,
         fragmentShader: planetFragmentShader,
+        transparent: true,
+        depthWrite: true,
         toneMapped: false
       }),
     []
   );
 
-  // Soft white planetary atmospheric corona
+  // Tight pure-white atmospheric corona (perfect circle, zero noisy wobble)
   const atmoMaterial = useMemo(
     () =>
       new THREE.ShaderMaterial({
         uniforms: {
-          uTime: { value: 0 },
           uAmp: { value: 0 },
           uListenW: { value: 0 },
           uThinkW: { value: 0 },
@@ -496,6 +503,27 @@ export const AICore = React.memo(function AICore({
         fragmentShader: atmosphereFragmentShader,
         transparent: true,
         side: THREE.BackSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false
+      }),
+    []
+  );
+
+  // Ultra-thin sleek glass outer layer ring hugging right around the planet
+  const outerShellMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uAmp: { value: 0 },
+          uListenW: { value: 0 },
+          uThinkW: { value: 0 },
+          uSpeakW: { value: 0 }
+        },
+        vertexShader: outerShellVertexShader,
+        fragmentShader: outerShellFragmentShader,
+        transparent: true,
+        side: THREE.FrontSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false
@@ -604,11 +632,12 @@ export const AICore = React.memo(function AICore({
     return () => {
       planetMaterial.dispose();
       atmoMaterial.dispose();
+      outerShellMaterial.dispose();
       dustMaterial.dispose();
       ringPrimaryMaterial.dispose();
       ringSecondaryMaterial.dispose();
     };
-  }, [planetMaterial, atmoMaterial, dustMaterial, ringPrimaryMaterial, ringSecondaryMaterial]);
+  }, [planetMaterial, atmoMaterial, outerShellMaterial, dustMaterial, ringPrimaryMaterial, ringSecondaryMaterial]);
 
   useFrame((stateObj, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -704,13 +733,13 @@ export const AICore = React.memo(function AICore({
     const mid = midRef.current;
     const treble = trebleRef.current;
 
-    // Gentle planetary breathing scale
+    // Gentle planetary breathing scale (keeps orb cleanly inside thin outer shell ring)
     const targetScale =
       1.0 +
-      w.speak * (0.02 + bass * 0.14 + amp * 0.05) +
-      w.listen * (0.015 + amp * 0.06) +
-      w.think * (0.025 + Math.sin(time * 1.9) * 0.025) +
-      w.pulse * (Math.sin(time * 2.6) * 0.022);
+      w.speak * (0.012 + bass * 0.042 + amp * 0.018) +
+      w.listen * (0.01 + amp * 0.025) +
+      w.think * (0.012 + Math.sin(time * 1.9) * 0.012) +
+      w.pulse * (Math.sin(time * 2.4) * 0.014);
     scaleRef.current = THREE.MathUtils.damp(scaleRef.current, targetScale, 7.0, dt);
     const s = scaleRef.current;
 
@@ -732,22 +761,32 @@ export const AICore = React.memo(function AICore({
       planetRef.current.scale.set(s, s, s);
       // Graceful axial rotation like a real floating planet
       const motionMult = reducedMotion ? 0.2 : 1.0;
-      const spinSpeed = (0.055 + w.think * 0.16 + w.speak * 0.06) * motionMult;
+      const spinSpeed = (0.055 + w.think * 0.14 + w.speak * 0.05) * motionMult;
       planetRef.current.rotation.y += dt * spinSpeed;
-      planetRef.current.rotation.x = Math.sin(time * 0.25) * (reducedMotion ? 0.015 : 0.06);
+      planetRef.current.rotation.x = Math.sin(time * 0.25) * (reducedMotion ? 0.015 : 0.045);
     }
 
-    // 4. Update atmospheric halo
+    // 4. Update tight circular atmospheric halo + razor-thin glass outer layer ring
     const aU = atmoMaterial.uniforms;
-    aU.uTime.value = time;
     aU.uAmp.value = amp;
     aU.uListenW.value = w.listen;
     aU.uThinkW.value = w.think;
     aU.uSpeakW.value = w.speak;
 
     if (atmoRef.current) {
-      const atmoScale = s * (1.2 + amp * 0.08);
+      const atmoScale = s * (1.0 + amp * 0.02);
       atmoRef.current.scale.set(atmoScale, atmoScale, atmoScale);
+    }
+
+    const oU = outerShellMaterial.uniforms;
+    oU.uAmp.value = amp;
+    oU.uListenW.value = w.listen;
+    oU.uThinkW.value = w.think;
+    oU.uSpeakW.value = w.speak;
+
+    if (outerShellRef.current) {
+      const shellScale = s * (1.0 + amp * 0.018);
+      outerShellRef.current.scale.set(shellScale, shellScale, shellScale);
     }
 
     // 5. Update ultra-fine orbital dust belt
@@ -795,27 +834,32 @@ export const AICore = React.memo(function AICore({
         }
       }}
     >
-      {/* Primary luminous white morphing planet */}
-      <mesh ref={planetRef} material={planetMaterial}>
-        <sphereGeometry args={[1.08, sphereSegments, sphereSegments]} />
+      {/* Primary luminous white crystal-smooth pearl planet */}
+      <mesh ref={planetRef} material={planetMaterial} renderOrder={1}>
+        <sphereGeometry args={[1.06, sphereSegments, sphereSegments]} />
       </mesh>
 
-      {/* Soft pure-white atmospheric corona */}
-      <mesh ref={atmoRef} material={atmoMaterial}>
-        <sphereGeometry args={[1.1, atmoSegments, atmoSegments]} />
+      {/* Tight soft circular atmospheric glow (zero detached bubble edge) */}
+      <mesh ref={atmoRef} material={atmoMaterial} renderOrder={2}>
+        <sphereGeometry args={[1.24, atmoSegments, atmoSegments]} />
+      </mesh>
+
+      {/* Whisper-thin sleek concentric glass outer layer ring */}
+      <mesh ref={outerShellRef} material={outerShellMaterial} renderOrder={2}>
+        <sphereGeometry args={[1.135, atmoSegments, atmoSegments]} />
       </mesh>
 
       {/* Delicate shader-faded gossamer orbital arcs */}
-      <mesh ref={ringPrimaryRef} material={ringPrimaryMaterial}>
-        <torusGeometry args={[1.68, 0.0032, 12, 192]} />
+      <mesh ref={ringPrimaryRef} material={ringPrimaryMaterial} renderOrder={3}>
+        <torusGeometry args={[1.68, 0.0032, 16, 256]} />
       </mesh>
 
-      <mesh ref={ringSecondaryRef} material={ringSecondaryMaterial}>
-        <torusGeometry args={[2.08, 0.0022, 12, 192]} />
+      <mesh ref={ringSecondaryRef} material={ringSecondaryMaterial} renderOrder={3}>
+        <torusGeometry args={[2.08, 0.0022, 16, 256]} />
       </mesh>
 
       {/* Fine high-quality white orbital micro-dust */}
-      <points ref={dustRef} material={dustMaterial}>
+      <points ref={dustRef} material={dustMaterial} renderOrder={4}>
         <bufferGeometry key={dustData.count}>
           <bufferAttribute
             attach="attributes-position"

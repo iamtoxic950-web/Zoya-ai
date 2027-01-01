@@ -58,12 +58,12 @@ jobs:
           sed -i 's/\r$//' android/gradlew
           chmod +x android/gradlew
           echo "Checking gradle-wrapper.jar..."
-          if [ -f android/gradle/wrapper/gradle-wrapper.jar ]; then
+          if [ -f android/gradle/wrapper/gradle-wrapper.jar ] && unzip -tq android/gradle/wrapper/gradle-wrapper.jar >/dev/null 2>&1; then
             echo "WRAPPER_JAR=present" >> "$GITHUB_ENV"
             ls -lh android/gradle/wrapper/gradle-wrapper.jar
           else
             echo "WRAPPER_JAR=missing" >> "$GITHUB_ENV"
-            echo "::warning::android/gradle/wrapper/gradle-wrapper.jar is missing; falling back to setup-gradle 8.14.3"
+            echo "::warning::android/gradle/wrapper/gradle-wrapper.jar is missing or invalid; falling back to setup-gradle 8.14.3"
           fi
 
       - name: Setup Gradle 8.14.3 (fallback if wrapper jar missing)

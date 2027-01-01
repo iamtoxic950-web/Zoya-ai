@@ -473,7 +473,7 @@ function getStartupCacheKey(voice = DEFAULT_TTS_VOICE): string {
 }
 
 // Store runtime TTS cache in OS temp directory so it never bloats the workspace or builds
-const TTS_CACHE_FILE = path.join(os.tmpdir(), 'nec-tts-cache-v2.json');
+const TTS_CACHE_FILE = path.join(os.tmpdir(), 'nec-tts-cache-v3.json');
 let ttsCache: Record<string, string> = {};
 try {
   if (fs.existsSync(TTS_CACHE_FILE)) {
@@ -677,14 +677,16 @@ function getAIClient(): GoogleGenAI | null {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: 25000,
       headers: {
         'User-Agent': 'aistudio-build',
-      }
-    }
+      },
+    },
   });
 }
 
 // Audio TTS and Live API require v1beta (SDK 3.0+ defaults to v1).
+// Leaving retryOptions omitted makes generateContent use direct fetch() with full JSON errors instead of opaque retry wrappers.
 function getAudioAIClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!apiKey) return null;
@@ -692,10 +694,83 @@ function getAudioAIClient(): GoogleGenAI | null {
     apiKey,
     apiVersion: 'v1beta',
     httpOptions: {
+      timeout: 8500,
       headers: {
         'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function buildCleanWavBuffer(pcmData: Buffer, sampleRate = 24000, channels = 1, bitsPerSample = 16): Buffer {
+  const header = Buffer.alloc(44);
+  const byteRate = sampleRate * channels * (bitsPerSample / 8);
+  const blockAlign = channels * (bitsPerSample / 8);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + pcmData.length, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(pcmData.length, 40);
+  return Buffer.concat([header, pcmData]);
+}
+
+function normalizeAudioToWavBase64(base64Audio: string, defaultSampleRate = 24000): string {
+  const buf = Buffer.from(base64Audio, 'base64');
+  if (buf.length < 12) return base64Audio;
+
+  // Strip any trailing non-audio metadata chunks (such as C2PA/JUMBF trailers) from RIFF WAV responses
+  if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WAVE') {
+    let sampleRate = defaultSampleRate;
+    let channels = 1;
+    let bitsPerSample = 16;
+    let pcmSlice: Buffer | null = null;
+    let offset = 12;
+    while (offset + 8 <= buf.length) {
+      const chunkId = buf.toString('ascii', offset, offset + 4);
+      const chunkSize = buf.readUInt32LE(offset + 4);
+      const payloadStart = offset + 8;
+      const payloadEnd = Math.min(buf.length, payloadStart + chunkSize);
+      if (chunkId === 'fmt ' && payloadStart + 16 <= buf.length) {
+        channels = buf.readUInt16LE(payloadStart + 2) || 1;
+        sampleRate = buf.readUInt32LE(payloadStart + 4) || defaultSampleRate;
+        bitsPerSample = buf.readUInt16LE(payloadStart + 14) || 16;
+      } else if (chunkId === 'data') {
+        pcmSlice = buf.subarray(payloadStart, payloadEnd);
+        break;
       }
+      offset = payloadStart + chunkSize + (chunkSize % 2);
     }
+    if (pcmSlice && pcmSlice.length > 0) {
+      return buildCleanWavBuffer(pcmSlice, sampleRate, channels, bitsPerSample).toString('base64');
+    }
+    return base64Audio;
+  }
+
+  // Raw PCM (audio/l16) from generateContent/Live -> wrap in standard 44-byte RIFF/WAVE header
+  return buildCleanWavBuffer(buf, defaultSampleRate, 1, 16).toString('base64');
+}
+
+function withPromiseTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
   });
 }
 
@@ -734,7 +809,7 @@ async function synthesizeViaLiveVoice(text: string, voiceName = DEFAULT_TTS_VOIC
           else resolve();
         };
 
-        const timeoutId = setTimeout(() => finish(), 9000);
+        const timeoutId = setTimeout(() => finish(), 14000);
 
         liveAi.live
           .connect({
@@ -747,7 +822,7 @@ async function synthesizeViaLiveVoice(text: string, voiceName = DEFAULT_TTS_VOIC
               systemInstruction: {
                 parts: [
                   {
-                    text: "You are NEC's vocal synthesizer. Speak the exact text provided by the user verbatim in a warm, natural, relaxed human conversational tone. Do not add, omit, or change any words.",
+                    text: 'You are NEC, a warm, natural young woman speaking casually to a close friend. Read the exact message below out loud with authentic human warmth, relaxed rhythm, and soft natural inflection. Never add, skip, or change any words.',
                   },
                 ],
               },
@@ -792,19 +867,22 @@ async function synthesizeViaLiveVoice(text: string, voiceName = DEFAULT_TTS_VOIC
       });
 
       if (pcmChunks.length > 0) {
-        return Buffer.concat(pcmChunks).toString('base64');
+        return buildCleanWavBuffer(Buffer.concat(pcmChunks), 24000, 1, 16).toString('base64');
       }
     } catch (e: any) {
       const msgStr = String(e?.message || e || '');
       console.warn(`[TTS Live] ${liveModel} failed:`, msgStr.slice(0, 140));
       if (msgStr.includes('429') || msgStr.includes('RESOURCE_EXHAUSTED')) {
-        ttsModelCooldownUntil[liveModel] = Date.now() + 20 * 1000;
+        const isDaily = msgStr.includes('PerDay') || msgStr.includes('FreeTier') || msgStr.includes('limit: 10') || msgStr.includes('limit: 20');
+        ttsModelCooldownUntil[liveModel] = Date.now() + (isDaily ? 60 * 60 * 1000 : 20 * 1000);
       }
     }
   }
 
   return null;
 }
+
+const inFlightTtsRequests = new Map<string, Promise<string | null>>();
 
 async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoice?: string): Promise<string | null> {
   const cleanText = text.trim();
@@ -818,107 +896,118 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
     return ttsCache[cacheKey];
   }
 
-  const audioAi = getAudioAIClient();
-  if (!audioAi) return null;
+  const existingPromise = inFlightTtsRequests.get(cacheKey);
+  if (existingPromise) {
+    return existingPromise;
+  }
 
-  const now = Date.now();
-  const handleTtsError = (model: string, err: any) => {
-    const msgStr = String(err?.message || err || '');
-    console.warn(`[TTS] ${model} failed:`, msgStr.slice(0, 140));
-    const isQuota =
-      err?.status === 429 ||
-      err?.code === 429 ||
-      msgStr.includes('429') ||
-      msgStr.includes('RESOURCE_EXHAUSTED');
-    if (isQuota) {
-      const isDaily = msgStr.includes('PerDay') || msgStr.includes('FreeTier');
-      ttsModelCooldownUntil[model] = Date.now() + (isDaily ? 2 * 60 * 1000 : 15 * 1000);
-    }
-  };
+  const synthPromise = (async (): Promise<string | null> => {
+    const audioAi = getAudioAIClient();
+    if (!audioAi) return null;
 
-  // 1. Primary: Flagship Gemini 3.8 TTS via v1beta Interactions API (natural expressive human voice)
-  const interactionTtsModels = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
-  const naturalStyle =
-    voice === 'Puck'
-      ? 'Warm, natural, relaxed human conversational voice speaking casually like a real person — authentic inflection, zero robotic cadence'
-      : 'Warm, natural, expressive human female voice speaking casually like a real person — relaxed conversational pacing, gentle human warmth, soft natural inflection, zero robotic or announcer cadence';
+    const now = Date.now();
+    const handleTtsError = (model: string, err: any) => {
+      const msgStr = String(err?.message || err || '');
+      console.warn(`[TTS] ${model} failed:`, msgStr.slice(0, 160));
+      const isQuota =
+        err?.status === 429 ||
+        err?.code === 429 ||
+        msgStr.includes('429') ||
+        msgStr.includes('Too Many Requests') ||
+        msgStr.includes('RESOURCE_EXHAUSTED');
+      if (isQuota) {
+        const isDaily =
+          msgStr.includes('PerDay') ||
+          msgStr.includes('FreeTier') ||
+          msgStr.includes('limit: 10') ||
+          msgStr.includes('limit: 20');
+        ttsModelCooldownUntil[model] = Date.now() + (isDaily ? 60 * 60 * 1000 : 20 * 1000);
+      }
+    };
 
-  for (const ttsModel of interactionTtsModels) {
-    if (ttsModelCooldownUntil[ttsModel] && now < ttsModelCooldownUntil[ttsModel]) {
-      continue;
-    }
-    try {
-      const interaction = await audioAi.interactions.create({
-        model: ttsModel,
-        input: [
+    const naturalStyle =
+      voice === 'Puck'
+        ? 'Warm, soft, relaxed natural human voice speaking casually like a close friend'
+        : 'Warm, soft, relaxed natural human female voice speaking casually like a friend';
+
+    // 1. Primary fast expressive TTS (3.8 Flash Lite when daily quota is available; { maxRetries: 0 } fails over in ~140ms)
+    const fastInteractionModel = 'gemini-3.8-flash-lite-tts';
+    if (!ttsModelCooldownUntil[fastInteractionModel] || now >= ttsModelCooldownUntil[fastInteractionModel]) {
+      try {
+        const interaction = await audioAi.interactions.create(
           {
-            type: 'text',
-            text: cleanText,
-            annotations: [
+            model: fastInteractionModel,
+            input: [
               {
-                type: 'speech_metadata',
-                style: naturalStyle,
+                type: 'text',
+                text: cleanText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: naturalStyle,
+                  },
+                ],
               },
             ],
-          },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [
-            {
-              language: 'en-US',
-              voice,
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [
+                {
+                  language: 'en-US',
+                  voice,
+                },
+              ],
             },
-          ],
-        },
-        store: false,
-      } as any);
-      const audioData = (interaction as any)?.output_audio?.data || null;
-      if (audioData) {
-        ttsCache[cacheKey] = audioData;
-        saveTtsCache();
-        return audioData;
+            store: false,
+          } as any,
+          { maxRetries: 0, timeout: 6500 } as any
+        );
+        const rawAudio = (interaction as any)?.output_audio?.data || null;
+        if (rawAudio) {
+          const cleanWav = normalizeAudioToWavBase64(rawAudio, 24000);
+          ttsCache[cacheKey] = cleanWav;
+          saveTtsCache();
+          return cleanWav;
+        }
+      } catch (e: any) {
+        handleTtsError(fastInteractionModel, e);
       }
-    } catch (e: any) {
-      handleTtsError(ttsModel, e);
     }
-  }
 
-  // 2. Secondary: generateContent TTS models on v1beta (raw L16 PCM)
-  const legacyVoice = voice === 'Sulafat' ? 'Aoede' : voice;
-  const legacyTtsModels = ['gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
-  for (const ttsModel of legacyTtsModels) {
-    if (ttsModelCooldownUntil[ttsModel] && now < ttsModelCooldownUntil[ttsModel]) {
-      continue;
-    }
+  // 2. High-reliability Gemini 3.1 Flash TTS Preview (supports Sulafat directly, ~3s, wrapped cleanly in RIFF WAV)
+  const previewModel = 'gemini-3.1-flash-tts-preview';
+  if (!ttsModelCooldownUntil[previewModel] || now >= ttsModelCooldownUntil[previewModel]) {
     try {
-      const promptText =
-        ttsModel === 'gemini-2.5-flash-preview-tts'
-          ? `Speak naturally and warmly like a real human woman, reading this verbatim:\n\n${cleanText}`
-          : cleanText;
-
-      const ttsRes = await audioAi.models.generateContent({
-        model: ttsModel,
-        contents: [{ role: 'user', parts: [{ text: promptText }] }],
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: legacyVoice } },
+      const ttsRes = await withPromiseTimeout(
+        audioAi.models.generateContent({
+          model: previewModel,
+          contents: [{ role: 'user', parts: [{ text: cleanText }] }],
+          config: {
+            responseModalities: [Modality.AUDIO],
+            speechConfig: {
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
+            },
           },
-        },
-      });
-      const audioData = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || null;
-      if (audioData) {
-        ttsCache[cacheKey] = audioData;
+        }),
+        7500,
+        previewModel
+      );
+      const inlinePart = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      const rawAudio = inlinePart?.data || null;
+      if (rawAudio) {
+        const rateMatch = String(inlinePart?.mimeType || '').match(/rate=(\d+)/i);
+        const pcmRate = rateMatch ? parseInt(rateMatch[1], 10) || 24000 : 24000;
+        const cleanWav = normalizeAudioToWavBase64(rawAudio, pcmRate);
+        ttsCache[cacheKey] = cleanWav;
         saveTtsCache();
-        return audioData;
+        return cleanWav;
       }
     } catch (e: any) {
-      handleTtsError(ttsModel, e);
+      handleTtsError(previewModel, e);
     }
   }
 
-  // 3. Seamless fallback to Gemini Live API native audio
+  // 3. Native human conversational fallback via Gemini Live API (Aoede/Kore/Zephyr/Puck -> RIFF WAV)
   const liveAudioData = await synthesizeViaLiveVoice(cleanText, voice);
   if (liveAudioData) {
     ttsCache[cacheKey] = liveAudioData;
@@ -926,7 +1015,49 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
     return liveAudioData;
   }
 
-  return null;
+  // 4. Final fallback: Gemini 2.5 Flash Preview TTS
+  const legacyModel = 'gemini-2.5-flash-preview-tts';
+  if (!ttsModelCooldownUntil[legacyModel] || now >= ttsModelCooldownUntil[legacyModel]) {
+    try {
+      const legacyVoice = voice === 'Sulafat' ? 'Aoede' : voice;
+      const ttsRes = await withPromiseTimeout(
+        audioAi.models.generateContent({
+          model: legacyModel,
+          contents: [{ role: 'user', parts: [{ text: cleanText }] }],
+          config: {
+            responseModalities: [Modality.AUDIO],
+            speechConfig: {
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: legacyVoice } },
+            },
+          },
+        }),
+        7500,
+        legacyModel
+      );
+      const inlinePart = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      const rawAudio = inlinePart?.data || null;
+      if (rawAudio) {
+        const rateMatch = String(inlinePart?.mimeType || '').match(/rate=(\d+)/i);
+        const pcmRate = rateMatch ? parseInt(rateMatch[1], 10) || 24000 : 24000;
+        const cleanWav = normalizeAudioToWavBase64(rawAudio, pcmRate);
+        ttsCache[cacheKey] = cleanWav;
+        saveTtsCache();
+        return cleanWav;
+      }
+    } catch (e: any) {
+      handleTtsError(legacyModel, e);
+    }
+  }
+
+    return null;
+  })();
+
+  inFlightTtsRequests.set(cacheKey, synthPromise);
+  try {
+    return await synthPromise;
+  } finally {
+    inFlightTtsRequests.delete(cacheKey);
+  }
 }
 
 async function generateWithFallback(
@@ -937,11 +1068,11 @@ async function generateWithFallback(
   responseMimeType?: string
 ) {
   const modelsToTry = [
-    'gemini-helium',
     'gemini-3.5-flash-lite',
-    'gemini-flash-lite-latest',
     'gemini-3.1-flash-lite',
+    'gemini-flash-lite-latest',
     'gemini-3-flash-preview',
+    'gemini-helium',
   ];
   let lastErr: any = null;
 
@@ -965,11 +1096,15 @@ async function generateWithFallback(
           config.responseMimeType = responseMimeType;
         }
 
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents,
-          config,
-        });
+        const response = await withPromiseTimeout(
+          ai.models.generateContent({
+            model: modelName,
+            contents,
+            config,
+          }),
+          7500,
+          modelName
+        );
         return response;
       } catch (err: any) {
         lastErr = err;
@@ -980,6 +1115,12 @@ async function generateWithFallback(
           msgStr.includes('429') ||
           msgStr.includes('RESOURCE_EXHAUSTED') ||
           msgStr.includes('quota');
+        const isOverloaded =
+          err?.status === 503 ||
+          err?.code === 503 ||
+          msgStr.includes('503') ||
+          msgStr.includes('high demand') ||
+          msgStr.includes('timed out');
 
         let cooldownMs = 20 * 1000;
         const delayMatch = msgStr.match(/retryDelay"?:\s*"(\d+)s/);
@@ -987,6 +1128,8 @@ async function generateWithFallback(
           cooldownMs = Math.min(parseInt(delayMatch[1], 10) * 1000, 10 * 60 * 1000);
         } else if (msgStr.includes('limit: 20') || msgStr.includes('PerDay')) {
           cooldownMs = 30 * 60 * 1000;
+        } else if (isOverloaded) {
+          cooldownMs = 2 * 60 * 1000;
         } else if (isQuota) {
           sawTransient429 = true;
           cooldownMs = 15 * 1000;
@@ -1735,7 +1878,28 @@ Respond in strict JSON format only.`;
         try {
           parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleanedJson);
         } catch {
-          parsed = { silent: true };
+          parsed = { silent: false, unclear: false, userTranscript: rawText };
+        }
+
+        // Fallback to dedicated gemini-3.5-transcribe if JSON transcript came back empty/ambiguous
+        if (!parsed.silent && !parsed.unclear && !(parsed.userTranscript || '').trim()) {
+          const transcribeClient = getAudioAIClient();
+          if (transcribeClient) {
+            try {
+              const tRes = await transcribeClient.interactions.create({
+                model: 'gemini-3.5-transcribe',
+                input: [
+                  { type: 'audio', data: base64Wav, mime_type: 'audio/wav' },
+                  { type: 'text', text: 'Transcribe exactly what the user said. Return empty string if silence or noise.' }
+                ],
+                store: false
+              } as any);
+              const tText = String((tRes as any)?.output_text || '').trim();
+              if (tText) {
+                parsed = { silent: false, unclear: false, userTranscript: tText };
+              }
+            } catch {}
+          }
         }
 
         if (parsed.silent) {
@@ -1775,9 +1939,10 @@ Respond in strict JSON format only.`;
         }
 
         await processValidatedUserTurn(transcriptText, currentTurnId, clientLocalTime);
-      } catch {
-        if (clientWs.readyState === WebSocket.OPEN && currentTurnId === activeTurnId) {
-          clientWs.send(JSON.stringify({ silentTurn: true, turnId: currentTurnId }));
+      } catch (err: any) {
+        console.warn('[AudioTurn STT Notice]:', err?.message || err);
+        if (isTurnActive(currentTurnId)) {
+          await sendSpokenReply("Didn't quite catch that—say it one more time?", currentTurnId);
         }
       }
     };

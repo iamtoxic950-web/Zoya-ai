@@ -2,6 +2,7 @@ export type DevicePerformanceTier = 'low' | 'balanced' | 'high';
 
 export interface AdaptiveRenderProfile {
   tier: DevicePerformanceTier;
+  isSoftwareGl: boolean;
   dpr: [number, number];
   antialias: boolean;
   sphereSegments: number;
@@ -12,6 +13,24 @@ export interface AdaptiveRenderProfile {
   enableBloom: boolean;
   reducedMotion: boolean;
   cameraBaseDistance: number;
+}
+
+function detectSoftwareWebGL(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    const gl =
+      (canvas.getContext('webgl2') as WebGL2RenderingContext | null) ||
+      (canvas.getContext('webgl') as WebGLRenderingContext | null);
+    if (!gl) return false;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return false;
+  }
 }
 
 export interface ResponsivePlanetLayout {
@@ -85,10 +104,11 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
   if (typeof window === 'undefined') {
     return {
       tier: 'balanced',
+      isSoftwareGl: false,
       dpr: [1, 1.5],
       antialias: true,
-      sphereSegments: 96,
-      atmoSegments: 48,
+      sphereSegments: 192,
+      atmoSegments: 128,
       starCount: 1900,
       dustCount: 1050,
       ambientDustCount: 650,
@@ -108,6 +128,7 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
   const reducedMotion = Boolean(
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   );
+  const isSoftwareGl = detectSoftwareWebGL();
 
   // Classify hardware tier conservatively so low-end phones stay smooth & cool
   let tier: DevicePerformanceTier = 'balanced';
@@ -123,16 +144,34 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
 
   const cameraBaseDistance = computeResponsivePlanetLayout(width, height).distance;
 
+  if (isSoftwareGl) {
+    return {
+      tier,
+      isSoftwareGl: true,
+      dpr: [1, 1],
+      antialias: false,
+      sphereSegments: 128,
+      atmoSegments: 96,
+      starCount: 1600,
+      dustCount: 1000,
+      ambientDustCount: 550,
+      enableBloom: false,
+      reducedMotion,
+      cameraBaseDistance
+    };
+  }
+
   if (tier === 'low') {
     return {
       tier,
-      dpr: [1, 1.5],
+      isSoftwareGl: false,
+      dpr: [1, 1.75],
       antialias: true,
       sphereSegments: 128,
-      atmoSegments: 64,
-      starCount: 2400,
-      dustCount: 1500,
-      ambientDustCount: 850,
+      atmoSegments: 96,
+      starCount: 2000,
+      dustCount: 1200,
+      ambientDustCount: 700,
       enableBloom: !reducedMotion,
       reducedMotion,
       cameraBaseDistance
@@ -142,13 +181,14 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
   if (tier === 'high') {
     return {
       tier,
+      isSoftwareGl: false,
       dpr: [1, 2],
       antialias: true,
-      sphereSegments: 128,
-      atmoSegments: 64,
-      starCount: 2600,
-      dustCount: 1600,
-      ambientDustCount: 900,
+      sphereSegments: 160,
+      atmoSegments: 112,
+      starCount: 2400,
+      dustCount: 1450,
+      ambientDustCount: 820,
       enableBloom: !reducedMotion,
       reducedMotion,
       cameraBaseDistance
@@ -157,13 +197,14 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
 
   return {
     tier,
-    dpr: [1, 1.75],
+    isSoftwareGl: false,
+    dpr: [1, 2],
     antialias: true,
-    sphereSegments: 128,
-    atmoSegments: 64,
-    starCount: 2500,
-    dustCount: 1550,
-    ambientDustCount: 880,
+    sphereSegments: 144,
+    atmoSegments: 96,
+    starCount: 2200,
+    dustCount: 1350,
+    ambientDustCount: 760,
     enableBloom: !reducedMotion,
     reducedMotion,
     cameraBaseDistance

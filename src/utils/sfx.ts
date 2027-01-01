@@ -7,7 +7,7 @@ export function getAudioContext(): AudioContext | null {
   if (!AudioContextClass) return null;
   if (!globalAudioCtx || globalAudioCtx.state === 'closed') {
     try {
-      globalAudioCtx = new AudioContextClass({ latencyHint: 'interactive' });
+      globalAudioCtx = new AudioContextClass({ latencyHint: 'playback' });
     } catch {
       globalAudioCtx = new AudioContextClass();
     }

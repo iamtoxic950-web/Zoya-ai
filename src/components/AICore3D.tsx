@@ -572,10 +572,10 @@ export const AICore3D = React.memo(function AICore3D({
               reducedMotion={profile.reducedMotion}
             />
 
-            {/* Isolated postprocessing bloom so older mobile GPUs stay safe */}
+            {/* Isolated postprocessing bloom with MSAA so curved planet edges stay razor-smooth */}
             {profile.enableBloom && (
               <PostProcessBoundary>
-                <EffectComposer multisampling={0}>
+                <EffectComposer multisampling={4}>
                   <Bloom
                     mipmapBlur
                     luminanceThreshold={0.72}

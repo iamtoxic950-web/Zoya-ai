@@ -122,6 +122,7 @@ export class GeminiLiveSession {
   private audioQueue: QueuedAudioChunk[] = [];
   private enqueuedChunkHashes: Set<string> = new Set();
   private isPlayingQueueChunk = false;
+  private isDecodingAudioChunk = false;
   private nextAudioChunkStartTime = 0;
   private activeScheduledChunkCount = 0;
 
@@ -253,7 +254,7 @@ export class GeminiLiveSession {
 
     if (!this.inputAudioCtx || this.inputAudioCtx.state === 'closed') {
       try {
-        this.inputAudioCtx = new AudioContextClass({ sampleRate: 16000 });
+        this.inputAudioCtx = new AudioContextClass({ latencyHint: 'balanced' });
       } catch {
         try {
           this.inputAudioCtx = new AudioContextClass();
@@ -319,7 +320,7 @@ export class GeminiLiveSession {
           this.setAuthoritativeState(this.getReadyListeningOrIdleState());
         }
       }
-    }, 12000);
+    }, 20000);
   }
 
   private clearThinkingSafetyWatchdog() {
@@ -586,7 +587,7 @@ export class GeminiLiveSession {
     if (!this.isCurrentSession() || !this.inputAudioCtx || !this.source) return;
 
     const expectedSessionId = this.sessionId;
-    const processor = this.inputAudioCtx.createScriptProcessor(2048, 1, 1);
+    const processor = this.inputAudioCtx.createScriptProcessor(4096, 1, 1);
     const silentGain = this.inputAudioCtx.createGain();
     silentGain.gain.value = 0;
 
@@ -604,11 +605,12 @@ export class GeminiLiveSession {
     let totalUtteranceDurationMs = 0;
     let consecutiveVoiceFrames = 0;
     let bargeInFrames = 0;
+    let recentOutputPeakEnergy = 0;
 
-    const END_OF_SPEECH_SILENCE_MS = 620;
-    const MAX_UTTERANCE_DURATION_MS = 12000;
-    const VAD_VOICE_BINS_START = 2;
-    const VAD_VOICE_BINS_END = 48;
+    const END_OF_SPEECH_SILENCE_MS = 650;
+    const MAX_UTTERANCE_DURATION_MS = 14000;
+    let micFreqBuffer: Uint8Array<ArrayBuffer> | null = null;
+    let outFreqBuffer: Uint8Array<ArrayBuffer> | null = null;
 
     processor.onaudioprocess = (e) => {
       if (
@@ -632,7 +634,7 @@ export class GeminiLiveSession {
         return;
       }
 
-      const sampleRate = this.inputAudioCtx?.sampleRate || 16000;
+      const sampleRate = this.inputAudioCtx?.sampleRate || 48000;
       const inputData = e.inputBuffer.getChannelData(0);
       const frameDurationMs = (inputData.length / sampleRate) * 1000;
       const frameCopy = new Float32Array(inputData);
@@ -645,24 +647,35 @@ export class GeminiLiveSession {
 
       let avgVoiceEnergy = 0;
       if (this.volumeAnalyser) {
-        const dataArray = new Uint8Array(this.volumeAnalyser.frequencyBinCount);
-        this.volumeAnalyser.getByteFrequencyData(dataArray);
-        let voiceEnergy = 0;
-        for (let i = VAD_VOICE_BINS_START; i <= VAD_VOICE_BINS_END; i++) {
-          voiceEnergy += dataArray[i];
+        if (!micFreqBuffer || micFreqBuffer.length !== this.volumeAnalyser.frequencyBinCount) {
+          micFreqBuffer = new Uint8Array(new ArrayBuffer(this.volumeAnalyser.frequencyBinCount));
         }
-        avgVoiceEnergy = voiceEnergy / (VAD_VOICE_BINS_END - VAD_VOICE_BINS_START + 1);
+        this.volumeAnalyser.getByteFrequencyData(micFreqBuffer);
+        const fftSize = this.volumeAnalyser.fftSize || 256;
+        const binStart = Math.max(1, Math.floor((120 * fftSize) / sampleRate));
+        const binEnd = Math.min(micFreqBuffer.length - 1, Math.ceil((3400 * fftSize) / sampleRate));
+        let voiceEnergy = 0;
+        for (let i = binStart; i <= binEnd; i++) {
+          voiceEnergy += micFreqBuffer[i];
+        }
+        avgVoiceEnergy = voiceEnergy / Math.max(binEnd - binStart + 1, 1);
       }
 
       let avgOutputEnergy = 0;
       if (this.isSpeaking && sharedOutputAnalyser) {
-        const outArray = new Uint8Array(sharedOutputAnalyser.frequencyBinCount);
-        sharedOutputAnalyser.getByteFrequencyData(outArray);
-        let outSum = 0;
-        for (let i = 2; i <= 60; i++) {
-          outSum += outArray[i];
+        if (!outFreqBuffer || outFreqBuffer.length !== sharedOutputAnalyser.frequencyBinCount) {
+          outFreqBuffer = new Uint8Array(new ArrayBuffer(sharedOutputAnalyser.frequencyBinCount));
         }
-        avgOutputEnergy = outSum / 59;
+        sharedOutputAnalyser.getByteFrequencyData(outFreqBuffer);
+        let outSum = 0;
+        const outEnd = Math.min(60, outFreqBuffer.length - 1);
+        for (let i = 2; i <= outEnd; i++) {
+          outSum += outFreqBuffer[i];
+        }
+        avgOutputEnergy = outSum / Math.max(outEnd - 1, 1);
+        recentOutputPeakEnergy = Math.max(avgOutputEnergy, recentOutputPeakEnergy * 0.88);
+      } else {
+        recentOutputPeakEnergy *= 0.8;
       }
 
       preRollBuffer.push(frameCopy);
@@ -670,17 +683,18 @@ export class GeminiLiveSession {
         preRollBuffer.shift();
       }
 
-      // Voice interruption (barge-in) while Zoya is speaking
+      // Voice interruption (barge-in) while NEC is speaking (resistant to phone speaker echo)
       if (this.isSpeaking) {
         const speakingElapsed = Date.now() - this.lastAISpeakStartTime;
+        const effectiveOutput = Math.max(avgOutputEnergy, recentOutputPeakEnergy);
         const isBargeInVoice =
-          speakingElapsed > 480 &&
-          ((avgOutputEnergy < 25 && (rms > 0.032 || avgVoiceEnergy > 45)) ||
-            (rms > 0.082 && avgVoiceEnergy > Math.max(72, avgOutputEnergy * 0.95)));
+          speakingElapsed > 700 &&
+          ((effectiveOutput < 20 && rms > 0.068 && avgVoiceEnergy > 64) ||
+            (rms > 0.115 && avgVoiceEnergy > Math.max(85, effectiveOutput * 1.15)));
 
         if (isBargeInVoice) {
           bargeInFrames++;
-          if (bargeInFrames >= 4) {
+          if (bargeInFrames >= 6) {
             bargeInFrames = 0;
             this.interruptSpeech();
             this.isUserCurrentlySpeaking = true;
@@ -697,8 +711,8 @@ export class GeminiLiveSession {
 
       bargeInFrames = 0;
 
-      // Brief echo-decay window immediately after Zoya finishes speaking
-      if (Date.now() - this.lastAISpeakEndTime < 350) {
+      // Brief echo-decay window immediately after NEC finishes speaking
+      if (Date.now() - this.lastAISpeakEndTime < 380) {
         this.currentUtterancePcmChunks = [];
         this.isUserCurrentlySpeaking = false;
         silenceDurationMs = 0;
@@ -708,7 +722,7 @@ export class GeminiLiveSession {
         return;
       }
 
-      const isVoiceFrame = rms > 0.011 || avgVoiceEnergy > 21;
+      const isVoiceFrame = rms > 0.006 || avgVoiceEnergy > 14;
 
       if (isVoiceFrame) {
         consecutiveVoiceFrames++;
@@ -749,12 +763,12 @@ export class GeminiLiveSession {
         activeSpeechDurationMs = 0;
         totalUtteranceDurationMs = 0;
 
-        if (capturedSpeechMs >= 140 && Date.now() - this.lastSentTurnTime > 450) {
+        if (capturedSpeechMs >= 110 && Date.now() - this.lastSentTurnTime > 400) {
           let totalLength = 0;
           for (const chunk of chunksToSend) {
             totalLength += chunk.length;
           }
-          const minSamples = Math.floor(sampleRate * 0.18);
+          const minSamples = Math.floor(sampleRate * 0.14);
           if (totalLength >= minSamples) {
             const combinedChunk = new Float32Array(totalLength);
             let offset = 0;
@@ -1249,6 +1263,7 @@ export class GeminiLiveSession {
     this.enqueuedChunkHashes.clear();
     this.activePlaybackResponseId = null;
     this.isPlayingQueueChunk = false;
+    this.isDecodingAudioChunk = false;
     this.nextAudioChunkStartTime = 0;
     this.activeScheduledChunkCount = 0;
     this.isSpeaking = false;
@@ -1307,13 +1322,38 @@ export class GeminiLiveSession {
     this.scheduleQueuedChunks();
   }
 
+  private async decodeChunkToAudioBuffer(ctx: AudioContext, base64Pcm: string): Promise<AudioBuffer | null> {
+    if (!base64Pcm) return null;
+
+    // Prefer native browser high-quality sinc resampling for complete RIFF WAV payloads
+    if (base64Pcm.startsWith('UklGR')) {
+      try {
+        const binary = atob(base64Pcm);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const wavArrayBuffer = bytes.buffer.slice(0);
+        return await ctx.decodeAudioData(wavArrayBuffer);
+      } catch {
+        // Fall back to direct PCM extraction below if decodeAudioData rejects
+      }
+    }
+
+    const { pcm: pcmData, sampleRate } = parseAudioBase64(base64Pcm);
+    if (pcmData.length === 0) return null;
+    const audioBuffer = ctx.createBuffer(1, pcmData.length, sampleRate);
+    audioBuffer.getChannelData(0).set(pcmData);
+    return audioBuffer;
+  }
+
   /**
    * Schedules audio chunks progressively onto AudioContext.currentTime timeline.
-   * Seamless gapless playback between chunks with zero latency, zero overlapping noise,
-   * and clean completion when the final chunk finishes.
+   * Decodes RIFF WAV chunks sequentially with the browser's high-quality resampler
+   * for natural, artifact-free playback without overlapping or reordering.
    */
   private scheduleQueuedChunks() {
-    if (!this.isCurrentSession()) return;
+    if (!this.isCurrentSession() || this.isDecodingAudioChunk) return;
 
     if (!this.ensureOutputAudioGraph() || !sharedOutputAudioCtx || !sharedOutputAnalyser) {
       this.handleAudioPlaybackFailure();
@@ -1327,84 +1367,165 @@ export class GeminiLiveSession {
     const expectedSessionId = this.sessionId;
     const currentGen = globalPlaybackGeneration;
 
-    while (this.audioQueue.length > 0) {
-      // Discard stale or cancelled chunks
-      if (
-        this.audioQueue[0].responseId !== this.activeClientTurnId ||
-        this.cancelledResponseIds.has(this.audioQueue[0].responseId)
-      ) {
-        this.audioQueue.shift();
-        continue;
-      }
-
-      const item = this.audioQueue.shift()!;
-      const { pcm: pcmData, sampleRate } = parseAudioBase64(item.base64Pcm);
-      if (pcmData.length === 0) continue;
+    const processNextChunk = async () => {
+      if (this.isDecodingAudioChunk) return;
+      this.isDecodingAudioChunk = true;
 
       try {
-        const audioBuffer = sharedOutputAudioCtx.createBuffer(1, pcmData.length, sampleRate);
-        audioBuffer.getChannelData(0).set(pcmData);
-
-        const source = sharedOutputAudioCtx.createBufferSource();
-        source.buffer = audioBuffer;
-        source.connect(sharedOutputAnalyser);
-        globalActiveSourceNodes.add(source);
-
-        const ctxTime = sharedOutputAudioCtx.currentTime;
-        const startTime = Math.max(ctxTime + 0.005, this.nextAudioChunkStartTime);
-        this.nextAudioChunkStartTime = startTime + audioBuffer.duration;
-        this.activeScheduledChunkCount++;
-
-        if (!this.isSpeaking) {
-          this.isPlayingQueueChunk = true;
-          this.lastAISpeakStartTime = Date.now();
-          this.setAuthoritativeState('SPEAKING');
-          this.resetCurrentUtteranceCapture();
-        }
-
-        let chunkHandled = false;
-        const handleChunkEnded = () => {
-          if (chunkHandled) return;
-          chunkHandled = true;
-
-          source.onended = null;
-          globalActiveSourceNodes.delete(source);
-          try {
-            source.disconnect();
-          } catch (e) {}
-
-          this.activeScheduledChunkCount = Math.max(0, this.activeScheduledChunkCount - 1);
-
+        while (this.audioQueue.length > 0) {
           if (
             !this.isCurrentSession() ||
             this.sessionId !== expectedSessionId ||
             globalPlaybackGeneration !== currentGen ||
-            this.cancelledResponseIds.has(item.responseId)
+            !sharedOutputAudioCtx ||
+            !sharedOutputAnalyser
           ) {
             return;
           }
 
-          // If no more chunks are currently queued or scheduled, speech turn has cleanly completed
-          if (this.activeScheduledChunkCount === 0 && this.audioQueue.length === 0) {
-            this.isPlayingQueueChunk = false;
-            this.activePlaybackResponseId = null;
-            this.nextAudioChunkStartTime = 0;
-            if (globalStartupSequenceState === 'PLAYING' || this.isAwaitingStartupGreeting()) {
-              globalStartupSequenceState = 'COMPLETED';
-            }
-            this.lastAISpeakEndTime = Date.now();
-            if (this.isSocketOpen()) {
-              this.setAuthoritativeState(this.getReadyListeningOrIdleState());
-            }
+          // Discard stale or cancelled chunks
+          if (
+            this.audioQueue[0].responseId !== this.activeClientTurnId ||
+            this.cancelledResponseIds.has(this.audioQueue[0].responseId)
+          ) {
+            this.audioQueue.shift();
+            continue;
           }
-        };
 
-        source.onended = handleChunkEnded;
-        source.start(startTime);
+          const item = this.audioQueue.shift()!;
+          const audioBuffer = await this.decodeChunkToAudioBuffer(sharedOutputAudioCtx, item.base64Pcm);
+
+          if (
+            !audioBuffer ||
+            !this.isCurrentSession() ||
+            this.sessionId !== expectedSessionId ||
+            globalPlaybackGeneration !== currentGen ||
+            item.responseId !== this.activeClientTurnId ||
+            this.cancelledResponseIds.has(item.responseId) ||
+            !sharedOutputAudioCtx ||
+            !sharedOutputAnalyser
+          ) {
+            continue;
+          }
+
+          if (sharedOutputAudioCtx.state === 'suspended') {
+            sharedOutputAudioCtx.resume().catch(() => {});
+          }
+
+          const source = sharedOutputAudioCtx.createBufferSource();
+          source.buffer = audioBuffer;
+          source.playbackRate.value = 1.0;
+          source.connect(sharedOutputAnalyser);
+          globalActiveSourceNodes.add(source);
+
+          const ctxTime = sharedOutputAudioCtx.currentTime;
+          const startTime = Math.max(ctxTime + 0.015, this.nextAudioChunkStartTime);
+          this.nextAudioChunkStartTime = startTime + audioBuffer.duration;
+          this.activeScheduledChunkCount++;
+
+          if (!this.isSpeaking) {
+            this.isPlayingQueueChunk = true;
+            this.lastAISpeakStartTime = Date.now();
+            this.setAuthoritativeState('SPEAKING');
+            this.resetCurrentUtteranceCapture();
+          }
+
+          let chunkHandled = false;
+          const handleChunkEnded = () => {
+            if (chunkHandled) return;
+            chunkHandled = true;
+
+            source.onended = null;
+            globalActiveSourceNodes.delete(source);
+            try {
+              source.disconnect();
+            } catch (e) {}
+
+            this.activeScheduledChunkCount = Math.max(0, this.activeScheduledChunkCount - 1);
+
+            if (
+              !this.isCurrentSession() ||
+              this.sessionId !== expectedSessionId ||
+              globalPlaybackGeneration !== currentGen ||
+              this.cancelledResponseIds.has(item.responseId)
+            ) {
+              return;
+            }
+
+            // If no more chunks are currently queued, decoding, or scheduled, speech turn has cleanly completed
+            if (
+              this.activeScheduledChunkCount === 0 &&
+              this.audioQueue.length === 0 &&
+              !this.isDecodingAudioChunk
+            ) {
+              this.isPlayingQueueChunk = false;
+              this.activePlaybackResponseId = null;
+              this.nextAudioChunkStartTime = 0;
+              if (globalStartupSequenceState === 'PLAYING' || this.isAwaitingStartupGreeting()) {
+                globalStartupSequenceState = 'COMPLETED';
+              }
+              this.lastAISpeakEndTime = Date.now();
+              if (this.isSocketOpen()) {
+                this.setAuthoritativeState(this.getReadyListeningOrIdleState());
+              }
+            }
+          };
+
+          source.onended = handleChunkEnded;
+          source.start(startTime);
+
+          // Safety watchdog so suspended AudioContext or missed onended never leaves isSpeaking stuck forever
+          if (this.chunkPlaybackSafetyTimer) {
+            clearTimeout(this.chunkPlaybackSafetyTimer);
+          }
+          const remainingMs = Math.max(
+            2500,
+            (this.nextAudioChunkStartTime - sharedOutputAudioCtx.currentTime) * 1000 + 2500
+          );
+          this.chunkPlaybackSafetyTimer = setTimeout(() => {
+            this.chunkPlaybackSafetyTimer = null;
+            if (
+              !this.isCurrentSession() ||
+              this.sessionId !== expectedSessionId ||
+              globalPlaybackGeneration !== currentGen
+            ) {
+              return;
+            }
+            if (this.isSpeaking || this.activeScheduledChunkCount > 0) {
+              this.activeScheduledChunkCount = 0;
+              this.audioQueue = [];
+              this.isPlayingQueueChunk = false;
+              this.activePlaybackResponseId = null;
+              this.nextAudioChunkStartTime = 0;
+              if (globalStartupSequenceState === 'PLAYING' || this.isAwaitingStartupGreeting()) {
+                globalStartupSequenceState = 'COMPLETED';
+              }
+              this.lastAISpeakEndTime = Date.now();
+              if (this.inputAudioCtx && this.inputAudioCtx.state === 'suspended') {
+                this.inputAudioCtx.resume().catch(() => {});
+              }
+              if (this.isSocketOpen()) {
+                this.setAuthoritativeState(this.getReadyListeningOrIdleState());
+              }
+            }
+          }, remainingMs);
+        }
       } catch (err) {
         console.warn('Audio scheduling notice:', err);
+      } finally {
+        this.isDecodingAudioChunk = false;
+        if (
+          this.isCurrentSession() &&
+          this.sessionId === expectedSessionId &&
+          globalPlaybackGeneration === currentGen &&
+          this.audioQueue.length > 0
+        ) {
+          this.scheduleQueuedChunks();
+        }
       }
-    }
+    };
+
+    void processNextChunk();
   }
 
   private speakBrowserText(text: string, onEnd?: () => void) {
@@ -1423,8 +1544,8 @@ export class GeminiLiveSession {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         activeBrowserUtterance = utterance;
-        utterance.rate = 0.96;
-        utterance.pitch = 1.04;
+        utterance.rate = 0.98;
+        utterance.pitch = 1.0;
 
         const voices = window.speechSynthesis.getVoices();
         const femaleVoiceHints = [
@@ -1437,6 +1558,8 @@ export class GeminiLiveSession {
           'Moira',
           'Serena',
           'Veena',
+          'Google हिन्दी',
+          'Google US English',
           'Google UK English Female',
           'Natural',
           'Neural',
@@ -1445,7 +1568,7 @@ export class GeminiLiveSession {
         ];
         const preferredVoice =
           femaleVoiceHints
-            .map(hint => voices.find(v => v.lang.startsWith('en') && v.name.includes(hint)))
+            .map(hint => voices.find(v => (v.lang.startsWith('en') || v.lang.startsWith('hi')) && v.name.includes(hint)))
             .find(Boolean) ||
           voices.find(v => v.lang.startsWith('en') && /female/i.test(v.name)) ||
           voices.find(v => v.lang.startsWith('en'));
