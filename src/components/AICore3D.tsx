@@ -509,6 +509,20 @@ export const AICore3D = React.memo(function AICore3D({
     };
   }, []);
 
+  const cameraConfig = useMemo(
+    () => ({ position: [0, 0, profile.cameraBaseDistance] as [number, number, number], fov: 42 }),
+    [profile.cameraBaseDistance]
+  );
+
+  const glConfig = useMemo(
+    () => ({
+      antialias: profile.antialias,
+      alpha: false,
+      powerPreference: (profile.tier === 'low' ? 'low-power' : 'high-performance') as WebGLPowerPreference
+    }),
+    [profile.antialias, profile.tier]
+  );
+
   return (
     <div className="fixed inset-0 w-full h-full bg-[#000000] overflow-hidden select-none touch-none">
       {/* Subtle deep-space obsidian vignette */}
@@ -524,13 +538,9 @@ export const AICore3D = React.memo(function AICore3D({
       {!showFallbackOrb && (
         <WebGLCanvasBoundary onError={() => setCanvasFailed(true)}>
           <Canvas
-            camera={{ position: [0, 0, profile.cameraBaseDistance], fov: 42 }}
+            camera={cameraConfig}
             dpr={profile.dpr}
-            gl={{
-              antialias: profile.antialias,
-              alpha: false,
-              powerPreference: profile.tier === 'low' ? 'low-power' : 'high-performance'
-            }}
+            gl={glConfig}
             onCreated={({ gl }) => {
               const canvas = gl.domElement;
               const handleLost = (e: Event) => {
@@ -568,14 +578,15 @@ export const AICore3D = React.memo(function AICore3D({
               toggleConnection={toggleConnection}
               sphereSegments={profile.sphereSegments}
               atmoSegments={profile.atmoSegments}
+              torusSegments={profile.torusSegments}
               dustCount={profile.dustCount}
               reducedMotion={profile.reducedMotion}
             />
 
-            {/* Isolated postprocessing bloom with MSAA so curved planet edges stay razor-smooth */}
+            {/* Isolated postprocessing bloom with adaptive MSAA for smooth edges & mobile GPU speed */}
             {profile.enableBloom && (
               <PostProcessBoundary>
-                <EffectComposer multisampling={4}>
+                <EffectComposer multisampling={profile.bloomMultisampling}>
                   <Bloom
                     mipmapBlur
                     luminanceThreshold={0.72}
@@ -597,9 +608,9 @@ export const AICore3D = React.memo(function AICore3D({
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <div className="relative flex items-center justify-center">
             <div
-              className={`absolute w-[clamp(10rem,36vmin,17rem)] h-[clamp(10rem,36vmin,17rem)] rounded-full border border-white/15 transition-transform duration-700 ${
+              className={`absolute w-[clamp(10rem,36vmin,17rem)] h-[clamp(10rem,36vmin,17rem)] rounded-full border border-white/15 transition-all duration-700 ${
                 state === 'SPEAKING' || state === 'LISTENING' || state === 'THINKING'
-                  ? 'scale-110 opacity-80 animate-pulse'
+                  ? 'scale-110 opacity-80'
                   : 'scale-100 opacity-40'
               }`}
             />

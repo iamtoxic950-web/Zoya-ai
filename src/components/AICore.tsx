@@ -467,6 +467,7 @@ interface AICoreProps {
   toggleConnection: () => void;
   sphereSegments?: number;
   atmoSegments?: number;
+  torusSegments?: number;
   dustCount?: number;
   reducedMotion?: boolean;
 }
@@ -476,9 +477,10 @@ export const AICore = React.memo(function AICore({
   analyser,
   outputAnalyser,
   toggleConnection,
-  sphereSegments = 192,
-  atmoSegments = 128,
-  dustCount = 1200,
+  sphereSegments = 112,
+  atmoSegments = 80,
+  torusSegments = 160,
+  dustCount = 820,
   reducedMotion = false
 }: AICoreProps) {
   const { gl } = useThree();
@@ -994,11 +996,11 @@ export const AICore = React.memo(function AICore({
 
       {/* Delicate shader-faded gossamer orbital arcs */}
       <mesh ref={ringPrimaryRef} material={ringPrimaryMaterial} renderOrder={3}>
-        <torusGeometry args={[1.68, 0.0032, 16, 256]} />
+        <torusGeometry args={[1.68, 0.0032, 12, torusSegments]} />
       </mesh>
 
       <mesh ref={ringSecondaryRef} material={ringSecondaryMaterial} renderOrder={3}>
-        <torusGeometry args={[2.08, 0.0022, 16, 256]} />
+        <torusGeometry args={[2.08, 0.0022, 12, torusSegments]} />
       </mesh>
 
       {/* Fine high-quality white orbital micro-dust */}

@@ -90,46 +90,58 @@ export function MemoryView({ onBackToVoice, onOpenMenu }: MemoryViewProps) {
   });
 
   return (
-    <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-md text-white flex flex-col font-sans select-none overflow-hidden">
+    <div className="fixed inset-0 z-40 bg-black/55 backdrop-blur-md text-white flex flex-col font-sans select-none overflow-hidden">
       {/* Subtle Background Radial */}
-      <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_rgba(0,180,216,0.1)_0%,_transparent_70%)]" />
+      <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_rgba(255,255,255,0.06)_0%,_transparent_70%)]" />
 
       {/* Header */}
-      <header className="relative z-10 px-4 py-3 sm:px-6 sm:py-3.5 border-b border-white/[0.11] bg-white/[0.03] backdrop-blur-2xl backdrop-blur-md flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <header
+        style={{
+          paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
+          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1rem, env(safe-area-inset-right))'
+        }}
+        className="relative z-10 pb-3 sm:px-6 sm:pb-3.5 liquid-glass-header flex items-center justify-between gap-2"
+      >
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
+            type="button"
             onClick={onBackToVoice}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 transition-colors cursor-pointer text-[10px] tracking-widest uppercase"
+            className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/85 hover:text-white hover:border-white/50 transition-colors cursor-pointer text-[10px] tracking-widest uppercase shrink-0"
             title="Return to Voice Interface"
           >
             <Radio className="w-3.5 h-3.5 text-white/80" />
-            <span>Voice Core</span>
+            <span>Voice</span>
           </button>
 
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold tracking-wider text-white/90">
-              Neural Memory
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[12px] sm:text-[13px] font-medium tracking-wide text-white/90 truncate">
+              Memory
             </span>
-            <span className="text-[8px] px-2 py-0.5 rounded-full border border-white/[0.15] text-white/62 bg-white/[0.05]">
-              {memories.length} Engrams
+            <span className="text-[9px] px-2 py-0.5 rounded-full border border-white/[0.15] text-white/65 bg-white/[0.05] shrink-0 whitespace-nowrap">
+              {memories.length}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
+            type="button"
             onClick={() => setIsAdding(true)}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/85 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
             title="Add Neural Memory"
+            aria-label="Add Memory"
           >
             <Plus className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Add Memory</span>
           </button>
 
           <button
+            type="button"
             onClick={onOpenMenu}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/85 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
             title="Open Menu"
+            aria-label="Open Menu"
           >
             <Menu className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Menu</span>
@@ -138,9 +150,12 @@ export function MemoryView({ onBackToVoice, onOpenMenu }: MemoryViewProps) {
       </header>
 
       {/* Main Container */}
-      <main className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-4xl w-full mx-auto space-y-5">
+      <main
+        style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}
+        className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-5 max-w-4xl w-full mx-auto space-y-5"
+      >
         {/* Memory Explanation Card */}
-        <section className="p-4 rounded-xl border border-white/[0.12] bg-white/[0.045] backdrop-blur-xl backdrop-blur-md flex items-start gap-3.5 shadow-[0_0_20px_rgba(255,255,255,0.06)]">
+        <section className="p-4 rounded-2xl liquid-glass flex items-start gap-3.5">
           <div className="w-8 h-8 rounded-lg bg-white/[0.05] border border-white/[0.16] flex items-center justify-center text-white/80 shrink-0 mt-0.5">
             <Info className="w-4 h-4" />
           </div>
@@ -182,7 +197,7 @@ export function MemoryView({ onBackToVoice, onOpenMenu }: MemoryViewProps) {
                 onChange={(e) => setNewContent(e.target.value)}
                 placeholder="Example: Call me Alex. I am a software engineer working with TypeScript and Next.js. I prefer concise and direct explanations."
                 rows={3}
-                className="w-full bg-white/[0.04] border border-white/[0.15] focus:border-white/50 rounded-xl p-3 text-xs sm:text-sm text-white placeholder:text-white/45/60 font-sans focus:outline-none transition-all resize-none"
+                className="w-full bg-white/[0.04] border border-white/[0.15] focus:border-white/50 rounded-xl p-3 text-xs sm:text-sm text-white placeholder:text-white/45 font-sans focus:outline-none transition-all resize-none"
               />
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -224,16 +239,17 @@ export function MemoryView({ onBackToVoice, onOpenMenu }: MemoryViewProps) {
 
         {/* Category Filters & Search */}
         <div className="space-y-3">
-          <div className="flex flex-col sm:flex-row gap-2.5 items-center justify-between">
-            <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
+          <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
+            <div className="flex items-center gap-1.5 overflow-x-auto sm:flex-wrap hide-scrollbar w-full sm:w-auto pb-0.5 sm:pb-0">
               {CATEGORIES.map((cat) => (
                 <button
                   key={cat.id}
+                  type="button"
                   onClick={() => setSelectedCategory(cat.id)}
-                  className={`px-3 py-1 rounded-lg text-[9px] font-mono tracking-wider transition-all cursor-pointer border ${
+                  className={`min-h-[34px] px-3 py-1 rounded-xl text-[10px] font-mono tracking-wider transition-all cursor-pointer border whitespace-nowrap shrink-0 ${
                     selectedCategory === cat.id
-                      ? 'border-white/50 bg-white/[0.14] text-white shadow-[0_0_10px_rgba(0,229,255,0.2)]'
-                      : 'border-white/[0.11] bg-white/[0.045] backdrop-blur-xl text-white/55 hover:border-white/[0.2] hover:text-white/90'
+                      ? 'border-white/50 bg-white/[0.14] text-white'
+                      : 'border-white/[0.11] bg-white/[0.045] text-white/60 hover:border-white/[0.2] hover:text-white/90'
                   }`}
                 >
                   {cat.label}
@@ -248,7 +264,7 @@ export function MemoryView({ onBackToVoice, onOpenMenu }: MemoryViewProps) {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search memories..."
-                className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-white/[0.045] backdrop-blur-xl border border-white/[0.12] focus:border-white/50 text-xs text-white placeholder:text-white/45/60 font-sans focus:outline-none transition-colors"
+                className="w-full min-h-[38px] pl-9 pr-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.12] focus:border-white/50 text-xs text-white placeholder:text-white/45 font-sans focus:outline-none transition-colors"
               />
             </div>
           </div>
@@ -313,7 +329,7 @@ export function MemoryView({ onBackToVoice, onOpenMenu }: MemoryViewProps) {
               <motion.div
                 key={m.id}
                 layout
-                className="p-4 rounded-xl border border-white/[0.11] bg-white/[0.045] backdrop-blur-xl hover:border-white/[0.2] transition-all group"
+                className="p-4 rounded-2xl liquid-glass hover:border-white/[0.24] transition-all group"
               >
                 {isEditing ? (
                   <div className="space-y-3">
@@ -373,20 +389,24 @@ export function MemoryView({ onBackToVoice, onOpenMenu }: MemoryViewProps) {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex items-center gap-1 shrink-0 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                       <button
+                        type="button"
                         onClick={() => handleStartEdit(m)}
-                        className="p-1.5 rounded-lg text-white/52 hover:text-white/90 hover:bg-white/[0.05] cursor-pointer transition-colors"
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center p-1.5 rounded-lg text-white/60 sm:text-white/52 hover:text-white/90 hover:bg-white/[0.06] cursor-pointer transition-colors"
                         title="Edit Memory"
+                        aria-label="Edit Memory"
                       >
-                        <Edit3 className="w-3.5 h-3.5" />
+                        <Edit3 className="w-4 h-4" />
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleDelete(m.id)}
-                        className="p-1.5 rounded-lg text-white/45 hover:text-red-400 hover:bg-red-950/30 cursor-pointer transition-colors"
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center p-1.5 rounded-lg text-white/55 sm:text-white/45 hover:text-red-400 hover:bg-red-950/30 cursor-pointer transition-colors"
                         title="Delete Memory"
+                        aria-label="Delete Memory"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>

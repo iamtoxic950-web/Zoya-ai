@@ -7,10 +7,12 @@ export interface AdaptiveRenderProfile {
   antialias: boolean;
   sphereSegments: number;
   atmoSegments: number;
+  torusSegments: number;
   starCount: number;
   dustCount: number;
   ambientDustCount: number;
   enableBloom: boolean;
+  bloomMultisampling: number;
   reducedMotion: boolean;
   cameraBaseDistance: number;
 }
@@ -107,12 +109,14 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
       isSoftwareGl: false,
       dpr: [1, 1.5],
       antialias: true,
-      sphereSegments: 192,
-      atmoSegments: 128,
-      starCount: 1900,
-      dustCount: 1050,
-      ambientDustCount: 650,
+      sphereSegments: 112,
+      atmoSegments: 80,
+      torusSegments: 160,
+      starCount: 1450,
+      dustCount: 820,
+      ambientDustCount: 440,
       enableBloom: true,
+      bloomMultisampling: 0,
       reducedMotion: false,
       cameraBaseDistance: computeResponsivePlanetLayout(1280, 720).distance
     };
@@ -121,7 +125,7 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
   const width = window.visualViewport?.width || window.innerWidth;
   const height = window.visualViewport?.height || window.innerHeight;
   const isTablet = Math.min(width, height) >= 600 && Math.max(width, height) <= 1280;
-  const isSmallMobile = width < 480;
+  const isSmallMobile = width < 640;
 
   const cores = navigator.hardwareConcurrency || 4;
   const deviceMemory = (navigator as any).deviceMemory || 4;
@@ -130,13 +134,13 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
   );
   const isSoftwareGl = detectSoftwareWebGL();
 
-  // Classify hardware tier conservatively so low-end phones stay smooth & cool
+  // Classify hardware tier conservatively so Android phones stay smooth & cool
   let tier: DevicePerformanceTier = 'balanced';
   if (cores <= 4 && deviceMemory <= 3) {
     tier = 'low';
   } else if (isSmallMobile && (cores <= 4 || deviceMemory <= 4)) {
     tier = 'low';
-  } else if (cores >= 8 && deviceMemory >= 6 && !reducedMotion) {
+  } else if (!isSmallMobile && cores >= 8 && deviceMemory >= 6 && !reducedMotion) {
     tier = 'high';
   } else if (!isSmallMobile && !isTablet && cores >= 6 && deviceMemory >= 6) {
     tier = 'high';
@@ -150,12 +154,14 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
       isSoftwareGl: true,
       dpr: [1, 1],
       antialias: false,
-      sphereSegments: 128,
-      atmoSegments: 96,
-      starCount: 1600,
-      dustCount: 1000,
-      ambientDustCount: 550,
+      sphereSegments: 96,
+      atmoSegments: 64,
+      torusSegments: 128,
+      starCount: 950,
+      dustCount: 520,
+      ambientDustCount: 280,
       enableBloom: false,
+      bloomMultisampling: 0,
       reducedMotion,
       cameraBaseDistance
     };
@@ -165,14 +171,16 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
     return {
       tier,
       isSoftwareGl: false,
-      dpr: [1, 1.75],
+      dpr: [1, 1.35],
       antialias: true,
-      sphereSegments: 128,
-      atmoSegments: 96,
-      starCount: 2000,
-      dustCount: 1200,
-      ambientDustCount: 700,
+      sphereSegments: 88,
+      atmoSegments: 64,
+      torusSegments: 128,
+      starCount: 950,
+      dustCount: 520,
+      ambientDustCount: 280,
       enableBloom: !reducedMotion,
+      bloomMultisampling: 0,
       reducedMotion,
       cameraBaseDistance
     };
@@ -184,12 +192,14 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
       isSoftwareGl: false,
       dpr: [1, 2],
       antialias: true,
-      sphereSegments: 160,
-      atmoSegments: 112,
-      starCount: 2400,
-      dustCount: 1450,
-      ambientDustCount: 820,
+      sphereSegments: 144,
+      atmoSegments: 96,
+      torusSegments: 224,
+      starCount: 1950,
+      dustCount: 1150,
+      ambientDustCount: 620,
       enableBloom: !reducedMotion,
+      bloomMultisampling: 2,
       reducedMotion,
       cameraBaseDistance
     };
@@ -198,14 +208,16 @@ export function getAdaptiveRenderProfile(): AdaptiveRenderProfile {
   return {
     tier,
     isSoftwareGl: false,
-    dpr: [1, 2],
+    dpr: [1, 1.65],
     antialias: true,
-    sphereSegments: 144,
-    atmoSegments: 96,
-    starCount: 2200,
-    dustCount: 1350,
-    ambientDustCount: 760,
+    sphereSegments: 112,
+    atmoSegments: 80,
+    torusSegments: 160,
+    starCount: 1450,
+    dustCount: 820,
+    ambientDustCount: 440,
     enableBloom: !reducedMotion,
+    bloomMultisampling: 0,
     reducedMotion,
     cameraBaseDistance
   };

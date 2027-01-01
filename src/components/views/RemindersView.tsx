@@ -94,46 +94,58 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
   const currentList = activeTab === 'upcoming' ? upcomingList : completedList;
 
   return (
-    <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-md text-white flex flex-col font-sans select-none overflow-hidden">
+    <div className="fixed inset-0 z-40 bg-black/55 backdrop-blur-md text-white flex flex-col font-sans select-none overflow-hidden">
       {/* Subtle background glow */}
-      <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_rgba(0,180,216,0.1)_0%,_transparent_70%)]" />
+      <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_rgba(255,255,255,0.06)_0%,_transparent_70%)]" />
 
       {/* Header */}
-      <header className="relative z-10 px-4 py-3 sm:px-6 sm:py-3.5 border-b border-white/[0.11] bg-white/[0.03] backdrop-blur-2xl backdrop-blur-md flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <header
+        style={{
+          paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
+          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1rem, env(safe-area-inset-right))'
+        }}
+        className="relative z-10 pb-3 sm:px-6 sm:pb-3.5 liquid-glass-header flex items-center justify-between gap-2"
+      >
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
+            type="button"
             onClick={onBackToVoice}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 transition-colors cursor-pointer text-[10px] tracking-widest uppercase"
+            className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/85 hover:text-white hover:border-white/50 transition-colors cursor-pointer text-[10px] tracking-widest uppercase shrink-0"
             title="Return to Voice Interface"
           >
             <Radio className="w-3.5 h-3.5 text-white/80" />
-            <span>Voice Core</span>
+            <span>Voice</span>
           </button>
 
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold tracking-wider text-white/90">
-              Temporal Reminders
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[12px] sm:text-[13px] font-medium tracking-wide text-white/90 truncate">
+              Reminders
             </span>
-            <span className="text-[8px] px-2 py-0.5 rounded-full border border-white/[0.15] text-white/62 bg-white/[0.05]">
-              {upcomingList.length} Active
+            <span className="text-[9px] px-2 py-0.5 rounded-full border border-white/[0.15] text-white/65 bg-white/[0.05] shrink-0 whitespace-nowrap">
+              {upcomingList.length}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
+            type="button"
             onClick={() => setIsAdding(true)}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/85 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
             title="Create Reminder"
+            aria-label="Create Reminder"
           >
             <Plus className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">New Reminder</span>
           </button>
 
           <button
+            type="button"
             onClick={onOpenMenu}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/85 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
             title="Open Menu"
+            aria-label="Open Menu"
           >
             <Menu className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Menu</span>
@@ -142,7 +154,10 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
       </header>
 
       {/* Main Content Area */}
-      <main className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-4xl w-full mx-auto space-y-5">
+      <main
+        style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}
+        className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-5 max-w-4xl w-full mx-auto space-y-5"
+      >
         {/* New Reminder Form */}
         <AnimatePresence>
           {isAdding && (
@@ -179,7 +194,7 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="What should NEC remind you about? (e.g. Daily standup meeting)"
-                className="w-full bg-white/[0.04] border border-white/[0.15] focus:border-white/50 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder:text-white/45/60 font-sans focus:outline-none transition-all"
+                className="w-full min-h-[42px] bg-white/[0.04] border border-white/[0.15] focus:border-white/50 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder:text-white/45 font-sans focus:outline-none transition-all"
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -191,7 +206,7 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                     type="datetime-local"
                     value={datetime}
                     onChange={(e) => setDatetime(e.target.value)}
-                    className="w-full bg-white/[0.04] border border-white/[0.15] rounded-xl px-3 py-2 text-xs text-white/90 font-mono focus:outline-none focus:border-white/50"
+                    className="w-full min-h-[40px] bg-white/[0.04] border border-white/[0.15] rounded-xl px-3 py-2 text-xs text-white/90 font-mono focus:outline-none focus:border-white/50"
                   />
                 </div>
 
@@ -202,7 +217,7 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                   <select
                     value={repeat}
                     onChange={(e) => setRepeat(e.target.value as ReminderRepeat)}
-                    className="w-full bg-white/[0.04] border border-white/[0.15] rounded-xl px-3 py-2 text-xs text-white/90 font-mono focus:outline-none focus:border-white/50"
+                    className="w-full min-h-[40px] bg-[#111113] border border-white/[0.15] rounded-xl px-3 py-2 text-xs text-white/90 font-mono focus:outline-none focus:border-white/50 cursor-pointer"
                   >
                     <option value="none">Does not repeat</option>
                     <option value="daily">Daily</option>
@@ -221,7 +236,7 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Optional details or instructions..."
-                  className="w-full bg-white/[0.04] border border-white/[0.15] focus:border-white/50 rounded-xl px-4 py-2 text-xs text-white placeholder:text-white/45/60 font-sans focus:outline-none"
+                  className="w-full min-h-[40px] bg-white/[0.04] border border-white/[0.15] focus:border-white/50 rounded-xl px-4 py-2 text-xs text-white placeholder:text-white/45 font-sans focus:outline-none"
                 />
               </div>
 
@@ -313,19 +328,21 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
               <motion.div
                 key={item.id}
                 layout
-                className={`p-4 rounded-xl border transition-all flex items-start justify-between gap-3 group ${
+                className={`p-4 rounded-2xl border transition-all flex items-start justify-between gap-3 group ${
                   item.completed
                     ? 'border-white/[0.08] bg-white/[0.04] opacity-60'
                     : isOverdue
                     ? 'border-amber-500/40 bg-amber-950/15'
-                    : 'border-white/[0.11] bg-white/[0.045] backdrop-blur-xl hover:border-white/[0.2]'
+                    : 'liquid-glass hover:border-white/[0.24]'
                 }`}
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
                   <button
+                    type="button"
                     onClick={() => handleToggleComplete(item.id)}
-                    className="mt-0.5 text-white/72 hover:text-white/90 transition-colors cursor-pointer shrink-0"
+                    className="min-h-[36px] min-w-[36px] -m-1.5 flex items-center justify-center text-white/75 hover:text-white transition-colors cursor-pointer shrink-0"
                     title={item.completed ? 'Mark Incomplete' : 'Mark Completed'}
+                    aria-label={item.completed ? 'Mark Incomplete' : 'Mark Completed'}
                   >
                     {item.completed ? (
                       <CheckCircle2 className="w-5 h-5 text-emerald-400" />
@@ -376,11 +393,13 @@ export function RemindersView({ onBackToVoice, onOpenMenu }: RemindersViewProps)
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="flex items-center gap-1 shrink-0 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                   <button
+                    type="button"
                     onClick={() => handleDelete(item.id)}
-                    className="p-1.5 rounded-lg text-white/45 hover:text-red-400 hover:bg-red-950/30 cursor-pointer transition-colors"
+                    className="min-h-[36px] min-w-[36px] flex items-center justify-center p-1.5 rounded-lg text-white/55 sm:text-white/45 hover:text-red-400 hover:bg-red-950/30 cursor-pointer transition-colors"
                     title="Delete Reminder"
+                    aria-label="Delete Reminder"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

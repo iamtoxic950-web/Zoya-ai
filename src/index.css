@@ -9,7 +9,10 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 @layer utilities {
@@ -21,9 +24,9 @@ body,
   }
 
   .glass-panel {
-    background: rgba(255, 255, 255, 0.04);
-    backdrop-filter: blur(22px) saturate(130%);
-    -webkit-backdrop-filter: blur(22px) saturate(130%);
+    background: rgba(255, 255, 255, 0.045);
+    backdrop-filter: blur(20px) saturate(125%);
+    -webkit-backdrop-filter: blur(20px) saturate(125%);
     border: 1px solid rgba(255, 255, 255, 0.13);
     border-radius: 18px;
     box-shadow:
@@ -38,8 +41,8 @@ body,
       rgba(255, 255, 255, 0.025) 48%,
       rgba(255, 255, 255, 0.045) 100%
     );
-    backdrop-filter: blur(28px) saturate(135%);
-    -webkit-backdrop-filter: blur(28px) saturate(135%);
+    backdrop-filter: blur(24px) saturate(130%);
+    -webkit-backdrop-filter: blur(24px) saturate(130%);
     border: 1px solid rgba(255, 255, 255, 0.14);
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.24),
@@ -47,14 +50,57 @@ body,
       0 20px 60px rgba(0, 0, 0, 0.6);
   }
 
+  .liquid-glass-header {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.055) 0%,
+      rgba(255, 255, 255, 0.02) 100%
+    );
+    backdrop-filter: blur(20px) saturate(125%);
+    -webkit-backdrop-filter: blur(20px) saturate(125%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  .liquid-glass-footer {
+    background: linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.05) 0%,
+      rgba(255, 255, 255, 0.02) 100%
+    );
+    backdrop-filter: blur(20px) saturate(125%);
+    -webkit-backdrop-filter: blur(20px) saturate(125%);
+    border-top: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
   .liquid-glass-pill {
-    background: rgba(255, 255, 255, 0.045);
-    backdrop-filter: blur(20px) saturate(130%);
-    -webkit-backdrop-filter: blur(20px) saturate(130%);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(18px) saturate(125%);
+    -webkit-backdrop-filter: blur(18px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.15);
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.2),
       0 8px 28px rgba(0, 0, 0, 0.42);
+  }
+}
+
+/* Lighter compositor blur radius on Android / mobile touch screens for 60fps fluidity */
+@media (max-width: 640px), (pointer: coarse) {
+  .glass-panel,
+  .liquid-glass,
+  .liquid-glass-header,
+  .liquid-glass-footer,
+  .liquid-glass-pill {
+    backdrop-filter: blur(14px) saturate(120%);
+    -webkit-backdrop-filter: blur(14px) saturate(120%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-scan,
+  .animate-gradient {
+    animation: none !important;
   }
 }
 

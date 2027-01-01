@@ -294,8 +294,12 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
     <div className="fixed inset-0 z-40 bg-black/55 backdrop-blur-md text-white flex flex-col font-sans select-none overflow-hidden">
       {/* Header */}
       <header
-        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
-        className="relative z-10 px-4 pb-3 sm:px-6 border-b border-white/[0.1] bg-white/[0.03] backdrop-blur-2xl flex items-center justify-between gap-2"
+        style={{
+          paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
+          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1rem, env(safe-area-inset-right))'
+        }}
+        className="relative z-10 pb-3 sm:px-6 liquid-glass-header flex items-center justify-between gap-2"
       >
         <div className="flex items-center gap-3 min-w-0">
           <button
@@ -330,8 +334,12 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
 
       {/* Content */}
       <main
-        style={{ paddingBottom: 'max(2rem, env(safe-area-inset-bottom))' }}
-        className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 max-w-4xl w-full mx-auto space-y-5"
+        style={{
+          paddingBottom: 'max(2rem, env(safe-area-inset-bottom))',
+          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1rem, env(safe-area-inset-right))'
+        }}
+        className="relative z-10 flex-1 overflow-y-auto sm:px-6 lg:px-8 py-5 max-w-4xl w-full mx-auto space-y-5"
       >
         {/* 1. Local Device Storage & Privacy (No login/signup) */}
         <section className="p-4 sm:p-5 rounded-3xl liquid-glass space-y-4">
@@ -661,7 +669,7 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
                   <Globe className="w-3.5 h-3.5 text-white/75" />
                   <span>Server URL</span>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     disabled={isTestingApi}
@@ -673,14 +681,14 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
                       setApiHealthNote({ ok: res.ok && res.geminiConfigured, text: res.reason });
                       setIsTestingApi(false);
                     }}
-                    className="text-[11px] text-white/75 hover:text-white underline cursor-pointer disabled:opacity-45"
+                    className="min-h-[34px] px-3 py-1 rounded-xl border border-white/[0.15] bg-white/[0.05] hover:bg-white/[0.12] text-[11px] text-white/85 hover:text-white cursor-pointer disabled:opacity-45 transition-colors"
                   >
                     {isTestingApi ? 'Testing...' : 'Test'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsApiUrlEditing((v) => !v)}
-                    className="text-[11px] text-white/75 hover:text-white underline cursor-pointer"
+                    className="min-h-[34px] px-3 py-1 rounded-xl border border-white/[0.14] bg-white/[0.04] hover:bg-white/[0.1] text-[11px] text-white/80 hover:text-white cursor-pointer transition-colors"
                   >
                     {isApiUrlEditing ? 'Done' : 'Change'}
                   </button>

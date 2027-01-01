@@ -98,6 +98,6 @@ jobs:
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zoya-debug-apk
+          name: nec-debug-apk
           path: ${{ steps.apk-path.outputs.apk_path }}
           retention-days: 14

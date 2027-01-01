@@ -103,6 +103,16 @@ function ZoyaApp() {
     setActiveTab('chat');
   }, []);
 
+  const handleOpenMenu = useCallback(() => setIsMenuOpen(true), []);
+  const handleCloseMenu = useCallback(() => setIsMenuOpen(false), []);
+  const handleBackToVoice = useCallback(() => setActiveTab('home'), []);
+  const handleDismissDueReminder = useCallback(() => setDueReminder(null), []);
+  const handleOpenReminders = useCallback(() => {
+    setDueReminder(null);
+    setActiveTab('reminders');
+  }, []);
+  const handleSelectConversation = useCallback(() => setActiveTab('chat'), []);
+
   return (
     <div className="fixed inset-0 bg-[#000000] text-white overflow-hidden select-none font-sans">
       {/* 3D Deep Space & Living White Planet Core (Opens directly with zero entry animation) */}
@@ -127,13 +137,10 @@ function ZoyaApp() {
           requestMicAccess={requestMicAccess}
           sendTextPrompt={sendTextPrompt}
           showHud={activeTab === 'home'}
-          onOpenMenu={() => setIsMenuOpen(true)}
+          onOpenMenu={handleOpenMenu}
           dueReminder={dueReminder}
-          onDismissDueReminder={() => setDueReminder(null)}
-          onOpenReminders={() => {
-            setDueReminder(null);
-            setActiveTab('reminders');
-          }}
+          onDismissDueReminder={handleDismissDueReminder}
+          onOpenReminders={handleOpenReminders}
         />
       </div>
 
@@ -149,8 +156,8 @@ function ZoyaApp() {
             className="fixed inset-0 z-40"
           >
             <ChatView
-              onBackToVoice={() => setActiveTab('home')}
-              onOpenMenu={() => setIsMenuOpen(true)}
+              onBackToVoice={handleBackToVoice}
+              onOpenMenu={handleOpenMenu}
               personalityMode={personalityMode}
             />
           </motion.div>
@@ -166,9 +173,9 @@ function ZoyaApp() {
             className="fixed inset-0 z-40"
           >
             <ChatHistoryView
-              onBackToVoice={() => setActiveTab('home')}
-              onOpenMenu={() => setIsMenuOpen(true)}
-              onSelectConversation={() => setActiveTab('chat')}
+              onBackToVoice={handleBackToVoice}
+              onOpenMenu={handleOpenMenu}
+              onSelectConversation={handleSelectConversation}
               onNewChat={handleNewChatFromHistory}
             />
           </motion.div>
@@ -184,8 +191,8 @@ function ZoyaApp() {
             className="fixed inset-0 z-40"
           >
             <MemoryView
-              onBackToVoice={() => setActiveTab('home')}
-              onOpenMenu={() => setIsMenuOpen(true)}
+              onBackToVoice={handleBackToVoice}
+              onOpenMenu={handleOpenMenu}
             />
           </motion.div>
         )}
@@ -200,8 +207,8 @@ function ZoyaApp() {
             className="fixed inset-0 z-40"
           >
             <RemindersView
-              onBackToVoice={() => setActiveTab('home')}
-              onOpenMenu={() => setIsMenuOpen(true)}
+              onBackToVoice={handleBackToVoice}
+              onOpenMenu={handleOpenMenu}
             />
           </motion.div>
         )}
@@ -216,8 +223,8 @@ function ZoyaApp() {
             className="fixed inset-0 z-40"
           >
             <SettingsView
-              onBackToVoice={() => setActiveTab('home')}
-              onOpenMenu={() => setIsMenuOpen(true)}
+              onBackToVoice={handleBackToVoice}
+              onOpenMenu={handleOpenMenu}
             />
           </motion.div>
         )}
@@ -226,7 +233,7 @@ function ZoyaApp() {
       {/* Slide-out Menu / Navigation Drawer */}
       <ZoyaSideDrawer
         isOpen={isMenuOpen}
-        onClose={() => setIsMenuOpen(false)}
+        onClose={handleCloseMenu}
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         personalityMode={personalityMode}
@@ -237,20 +244,21 @@ function ZoyaApp() {
         <motion.div
           initial={{ opacity: 0, y: -12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full liquid-glass text-white/90 text-[11px] flex items-center gap-3 pointer-events-auto max-w-[92vw]"
+          style={{ top: 'calc(max(1.1rem, env(safe-area-inset-top)) + 3rem)' }}
+          className="fixed left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-2xl liquid-glass text-white/90 text-[11px] flex items-center gap-2.5 pointer-events-auto max-w-[92vw]"
         >
           <span className="truncate">{errorMsg || 'Connection interrupted.'}</span>
           <button
             type="button"
             onClick={() => setActiveTab('settings')}
-            className="text-white/60 hover:text-white underline cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[30px] px-2 text-white/70 hover:text-white underline cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
             Settings
           </button>
           <button
             type="button"
             onClick={handleToggleZoya}
-            className="px-3 py-1 rounded-full bg-white/[0.14] border border-white/[0.24] hover:bg-white/[0.22] text-white font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[30px] px-3 py-1 rounded-xl bg-white/[0.14] border border-white/[0.24] hover:bg-white/[0.22] text-white font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
             Retry
           </button>

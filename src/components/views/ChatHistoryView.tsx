@@ -75,46 +75,58 @@ export function ChatHistoryView({
   });
 
   return (
-    <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-md text-white flex flex-col font-sans select-none overflow-hidden">
+    <div className="fixed inset-0 z-40 bg-black/55 backdrop-blur-md text-white flex flex-col font-sans select-none overflow-hidden">
       {/* Background Ambient Gradient */}
-      <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_rgba(0,180,216,0.1)_0%,_transparent_70%)]" />
+      <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_rgba(255,255,255,0.06)_0%,_transparent_70%)]" />
 
       {/* Header */}
-      <header className="relative z-10 px-4 py-3 sm:px-6 sm:py-3.5 border-b border-white/[0.11] bg-white/[0.03] backdrop-blur-2xl backdrop-blur-md flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <header
+        style={{
+          paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
+          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1rem, env(safe-area-inset-right))'
+        }}
+        className="relative z-10 pb-3 sm:px-6 sm:pb-3.5 liquid-glass-header flex items-center justify-between gap-2"
+      >
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
+            type="button"
             onClick={onBackToVoice}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 transition-colors cursor-pointer text-[10px] tracking-widest uppercase"
+            className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/85 hover:text-white hover:border-white/50 transition-colors cursor-pointer text-[10px] tracking-widest uppercase shrink-0"
             title="Return to Voice Interface"
           >
             <Radio className="w-3.5 h-3.5 text-white/80" />
-            <span>Voice Core</span>
+            <span>Voice</span>
           </button>
 
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold tracking-wider text-white/90">
-              Session Archives
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[12px] sm:text-[13px] font-medium tracking-wide text-white/90 truncate">
+              History
             </span>
-            <span className="text-[8px] px-2 py-0.5 rounded-full border border-white/[0.15] text-white/62 bg-white/[0.05]">
-              {conversations.length} Logs
+            <span className="text-[9px] px-2 py-0.5 rounded-full border border-white/[0.15] text-white/65 bg-white/[0.05] shrink-0 whitespace-nowrap">
+              {conversations.length}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
+            type="button"
             onClick={onNewChat}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/85 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
             title="Start New Chat"
+            aria-label="Start New Chat"
           >
             <Plus className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">New Session</span>
           </button>
 
           <button
+            type="button"
             onClick={onOpenMenu}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/80 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border border-white/[0.15] bg-white/[0.05] text-white/85 hover:text-white hover:border-white/50 text-[10px] tracking-widest uppercase transition-colors cursor-pointer"
             title="Open Menu"
+            aria-label="Open Menu"
           >
             <Menu className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Menu</span>
@@ -123,7 +135,10 @@ export function ChatHistoryView({
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-4xl w-full mx-auto space-y-4">
+      <main
+        style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}
+        className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-5 max-w-4xl w-full mx-auto space-y-4"
+      >
         {/* Search Bar & Stats */}
         <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
           <div className="relative w-full sm:max-w-md">
@@ -133,7 +148,7 @@ export function ChatHistoryView({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search session archives..."
-              className="w-full pl-10 pr-4 py-2 rounded-xl bg-white/[0.045] backdrop-blur-xl border border-white/[0.12] focus:border-white/50 text-xs text-white placeholder:text-white/45/60 font-sans focus:outline-none transition-colors"
+              className="w-full min-h-[42px] pl-10 pr-4 py-2 rounded-xl bg-white/[0.05] border border-white/[0.12] focus:border-white/50 text-xs text-white placeholder:text-white/45 font-sans focus:outline-none transition-colors"
             />
           </div>
 
@@ -220,10 +235,10 @@ export function ChatHistoryView({
                 key={conv.id}
                 layout
                 onClick={() => handleOpenConversation(conv.id)}
-                className={`p-4 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-4 group ${
+                className={`p-4 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 group ${
                   isActive
-                    ? 'border-white/50 bg-white/[0.05] shadow-[0_0_20px_rgba(255,255,255,0.09)]'
-                    : 'border-white/[0.11] bg-white/[0.045] backdrop-blur-xl hover:border-white/[0.2] hover:bg-white/[0.045] backdrop-blur-xl'
+                    ? 'liquid-glass border-white/45 shadow-[0_0_20px_rgba(255,255,255,0.09)]'
+                    : 'liquid-glass hover:border-white/[0.24]'
                 }`}
               >
                 <div className="flex items-start gap-3.5 min-w-0 flex-1">
@@ -275,29 +290,33 @@ export function ChatHistoryView({
                       className="flex items-center gap-1.5 bg-red-950/80 p-1 rounded-lg border border-red-500/50"
                     >
                       <button
+                        type="button"
                         onClick={(e) => handleDelete(conv.id, e)}
-                        className="px-2 py-0.5 text-[9px] uppercase tracking-wider bg-red-600 text-white rounded font-bold hover:bg-red-500 cursor-pointer"
+                        className="min-h-[32px] px-2.5 py-1 text-[10px] uppercase tracking-wider bg-red-600 text-white rounded font-bold hover:bg-red-500 cursor-pointer"
                       >
                         Delete
                       </button>
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setConfirmDeleteId(null);
                         }}
-                        className="px-1.5 py-0.5 text-[9px] text-red-300 hover:text-white cursor-pointer"
+                        className="min-h-[32px] px-2 py-1 text-[10px] text-red-300 hover:text-white cursor-pointer"
                       >
                         Cancel
                       </button>
                     </div>
                   ) : (
                     <button
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         setConfirmDeleteId(conv.id);
                       }}
-                      className="p-2 rounded-lg text-white/45 hover:text-red-400 hover:bg-red-950/30 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                      className="min-h-[38px] min-w-[38px] flex items-center justify-center p-2 rounded-lg text-white/55 sm:text-white/45 hover:text-red-400 hover:bg-red-950/30 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
                       title="Delete Session"
+                      aria-label="Delete Session"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

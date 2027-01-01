@@ -1,4 +1,4 @@
-// Centralized API configuration for Zoya AI
+// Centralized API configuration for NEC AI
 // Seamlessly supports:
 // 1. Web Preview / Dev / Production (same-origin relative URLs or configured VITE_API_URL)
 // 2. Android Capacitor Native (Render backend URL via VITE_API_URL or runtime override)
@@ -237,7 +237,7 @@ export async function probeBackendHealth(
     try {
       parsed = JSON.parse(rawBody);
     } catch {
-      const reason = `Backend (${displayTarget}) returned non-JSON HTML instead of API data. Ensure the URL points to the Zoya Node backend (not a login wall or static page).`;
+      const reason = `Backend (${displayTarget}) returned non-JSON HTML instead of API data. Ensure the URL points to the NEC Node backend (not a login wall or static page).`;
       console.error('[ZoyaNet] Health probe non-JSON response:', { healthUrl, snippet: rawBody.slice(0, 160) });
       return {
         ok: false,

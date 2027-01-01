@@ -33,7 +33,7 @@ const MENU_ITEMS: Array<{
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
-export function ZoyaSideDrawer({
+export const ZoyaSideDrawer = React.memo(function ZoyaSideDrawer({
   isOpen,
   onClose,
   activeTab,
@@ -124,4 +124,4 @@ export function ZoyaSideDrawer({
       )}
     </AnimatePresence>
   );
-}
+});

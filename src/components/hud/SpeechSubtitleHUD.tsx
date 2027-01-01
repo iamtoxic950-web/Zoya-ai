@@ -28,7 +28,7 @@ function getSubtitleForState(state: AssistantState): string | null {
   }
 }
 
-export function SpeechSubtitleHUD({ state }: SpeechSubtitleHUDProps) {
+export const SpeechSubtitleHUD = React.memo(function SpeechSubtitleHUD({ state }: SpeechSubtitleHUDProps) {
   const subtitle = getSubtitleForState(state);
 
   return (
@@ -60,4 +60,4 @@ export function SpeechSubtitleHUD({ state }: SpeechSubtitleHUDProps) {
       </AnimatePresence>
     </div>
   );
-}
+});

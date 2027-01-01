@@ -49,7 +49,7 @@ function getCompactStatus(state: AssistantState): string {
   }
 }
 
-export function MinimalCinematicHUD({
+export const MinimalCinematicHUD = React.memo(function MinimalCinematicHUD({
   state,
   isConnected,
   isMicActive,
@@ -97,7 +97,7 @@ export function MinimalCinematicHUD({
             <button
               type="button"
               onClick={onOpenMenu}
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-full liquid-glass-pill text-white/85 hover:text-white hover:bg-white/[0.1] text-[12px] tracking-wide transition-all cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-full liquid-glass-pill text-white/85 hover:text-white hover:bg-white/[0.1] text-[12px] tracking-wide transition-all cursor-pointer whitespace-nowrap shrink-0"
               aria-label="Open menu"
             >
               <Menu className="w-4 h-4" />
@@ -114,7 +114,8 @@ export function MinimalCinematicHUD({
             initial={{ opacity: 0, y: -16, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -16, scale: 0.96 }}
-            className="fixed top-18 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl liquid-glass text-white flex items-center gap-3 pointer-events-auto max-w-[90vw]"
+            style={{ top: 'calc(max(1.1rem, env(safe-area-inset-top)) + 3rem)' }}
+            className="fixed left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl liquid-glass text-white flex items-center gap-3 pointer-events-auto max-w-[92vw]"
           >
             <div className="w-7 h-7 rounded-full bg-white/[0.08] border border-white/[0.16] flex items-center justify-center text-white shrink-0">
               <Bell className="w-3.5 h-3.5" />
@@ -134,7 +135,7 @@ export function MinimalCinematicHUD({
                 <button
                   type="button"
                   onClick={onOpenReminders}
-                  className="px-2.5 py-1 text-[11px] bg-white/[0.1] border border-white/[0.18] hover:bg-white/[0.18] rounded-xl text-white cursor-pointer transition-colors"
+                  className="min-h-[34px] px-2.5 py-1 text-[11px] bg-white/[0.1] border border-white/[0.18] hover:bg-white/[0.18] rounded-xl text-white cursor-pointer transition-colors"
                 >
                   View
                 </button>
@@ -143,7 +144,7 @@ export function MinimalCinematicHUD({
                 <button
                   type="button"
                   onClick={onDismissDueReminder}
-                  className="px-2 py-1 text-[11px] text-white/55 hover:text-white cursor-pointer transition-colors"
+                  className="min-h-[34px] px-2 py-1 text-[11px] text-white/60 hover:text-white cursor-pointer transition-colors"
                 >
                   Dismiss
                 </button>
@@ -190,4 +191,4 @@ export function MinimalCinematicHUD({
       </div>
     </div>
   );
-}
+});
