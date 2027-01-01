@@ -6,7 +6,6 @@ import { NavigationTab, ZoyaPersonalityMode, ReminderItem } from './types';
 import { ZoyaSideDrawer } from './components/menu/ZoyaSideDrawer';
 import { unlockAudioContext } from './utils/sfx';
 import { ChatView } from './components/views/ChatView';
-import { ImageGenerationView } from './components/views/ImageGenerationView';
 import { ChatHistoryView } from './components/views/ChatHistoryView';
 import { MemoryView } from './components/views/MemoryView';
 import { RemindersView } from './components/views/RemindersView';
@@ -17,6 +16,8 @@ import { chatHistoryService } from './services/ChatHistoryService';
 import { memoryService } from './services/MemoryService';
 import { hydrateFromNativeStorageIfEmpty } from './services/LocalDeviceStorage';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { ScreenPointerOverlay } from './components/ScreenPointerOverlay';
+import { screenPointerController } from './services/ScreenPointerController';
 
 function ZoyaApp() {
   const { user, uid } = useAuth();
@@ -77,6 +78,15 @@ function ZoyaApp() {
       unsubReminders();
     };
   }, []);
+
+  useEffect(() => {
+    screenPointerController.registerAppHooks({
+      navigateTab: setActiveTab,
+      openMenu: () => setIsMenuOpen(true),
+      closeMenu: () => setIsMenuOpen(false),
+      getActiveTab: () => activeTab,
+    });
+  }, [activeTab]);
 
   const handleToggleZoya = useCallback(() => {
     unlockAudioContext().catch(() => {});
@@ -142,22 +152,6 @@ function ZoyaApp() {
               onBackToVoice={() => setActiveTab('home')}
               onOpenMenu={() => setIsMenuOpen(true)}
               personalityMode={personalityMode}
-            />
-          </motion.div>
-        )}
-
-        {activeTab === 'images' && (
-          <motion.div
-            key="images-view"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 12 }}
-            transition={{ duration: 0.22 }}
-            className="fixed inset-0 z-40"
-          >
-            <ImageGenerationView
-              onBackToVoice={() => setActiveTab('home')}
-              onOpenMenu={() => setIsMenuOpen(true)}
             />
           </motion.div>
         )}
@@ -262,6 +256,9 @@ function ZoyaApp() {
           </button>
         </motion.div>
       )}
+
+      {/* Voice-Operated Screen Pointer Overlay */}
+      <ScreenPointerOverlay />
     </div>
   );
 }

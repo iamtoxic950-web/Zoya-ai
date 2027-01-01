@@ -70,7 +70,7 @@ float fbm(vec3 p) {
 }
 `;
 
-// Ultra-smooth low-frequency harmonic liquid motion (keeps outer silhouette crystal-clear & round)
+// Ultra-smooth low-frequency harmonic liquid-cushion motion (little bouncy & plump, keeping silhouette crystal-clear & round)
 const planetDisplacementGLSL = /* glsl */ `
 float getDisplacement(
   vec3 dir,
@@ -85,27 +85,28 @@ float getDisplacement(
   float mid,
   float treble
 ) {
-  // 1. Calm planetary breath (Idle / Standby) — nearly perfect round sphere
-  float idleWave = sin(dir.y * 1.7 + t * 0.48) * 0.006
-                 + snoise(dir * 0.85 + vec3(0.0, t * 0.12, 0.0)) * 0.005;
+  // 1. Calm subtle breath (Idle / Standby)
+  float idleWave = sin(dir.y * 1.65 + t * 0.75) * 0.005
+                 + cos(dir.x * 1.45 - t * 0.55) * 0.003
+                 + snoise(dir * 0.8 + vec3(0.0, t * 0.14, 0.0)) * 0.004;
 
-  // 2. Listening: gentle smooth concentric ripple swell (zero sharp bumps)
-  float listenWave = (sin(dir.y * 2.4 - t * 2.2) * 0.5 + snoise(dir * 0.95 + vec3(0.0, t * 0.4, 0.0)) * 0.5)
-                   * (0.012 + amp * 0.028);
+  // 2. Listening: gentle responsive ripple
+  float listenWave = (sin(dir.y * 2.1 - t * 2.3) * 0.55 + snoise(dir * 0.88 + vec3(0.0, t * 0.4, 0.0)) * 0.45)
+                   * (0.009 + amp * 0.022);
 
-  // 3. Thinking: slow sculpted liquid breathing lobes
-  float thinkWave = (sin(dir.x * 1.9 + t * 1.1) * cos(dir.y * 1.8 - t * 0.9) * 0.55
-                  + snoise(dir * 0.9 + vec3(sin(t * 0.45) * 0.6, cos(t * 0.35) * 0.6, t * 0.25)) * 0.45)
-                  * 0.028;
+  // 3. Thinking: slow sculpted orb motion
+  float thinkWave = (sin(dir.x * 1.7 + t * 1.25) * cos(dir.y * 1.6 - t * 1.0) * 0.55
+                  + snoise(dir * 0.85 + vec3(sin(t * 0.45) * 0.55, cos(t * 0.35) * 0.55, t * 0.25)) * 0.45)
+                  * 0.022;
 
-  // 4. Speaking: silky smooth voice-reactive liquid pearl swell (max ~0.055 so sphere stays crystal round)
-  float speakPrimary = snoise(dir * 0.92 + vec3(0.0, t * 0.85, -t * 0.55)) * (0.016 + bass * 0.032 + amp * 0.016);
-  float speakSecondary = sin(dir.y * 2.6 - t * 2.8) * (0.006 + mid * 0.014)
-                       + sin(dir.x * 2.1 + dir.z * 2.0 + t * 2.2) * (0.004 + treble * 0.009);
-  float speakTotal = clamp(speakPrimary + speakSecondary, -0.058, 0.058);
+  // 4. Speaking: sleek, subtle JARVIS-like harmonic ripple (tightly clamped so silhouette stays crisp & round)
+  float speakPrimary = snoise(dir * 0.88 + vec3(0.0, t * 1.35, -t * 0.85)) * (0.009 + bass * 0.024 + amp * 0.018);
+  float speakSecondary = sin(dir.y * 2.35 - t * 3.8) * (0.004 + mid * 0.012 + amp * 0.007)
+                       + cos(dir.x * 1.9 + dir.z * 1.85 + t * 3.1) * (0.003 + treble * 0.008);
+  float speakTotal = clamp(speakPrimary + speakSecondary, -0.042, 0.042);
 
   // 5. Connecting / Interrupted: smooth breathing transition
-  float pulseWave = sin(dir.y * 2.0 - t * 2.1) * 0.016 + snoise(dir * 0.9 + t * 0.45) * 0.01;
+  float pulseWave = sin(dir.y * 1.9 - t * 2.2) * 0.014 + snoise(dir * 0.85 + t * 0.45) * 0.008;
 
   return idleWave * idleW
        + listenWave * listenW
@@ -302,37 +303,85 @@ void main() {
 }
 `;
 
-// Ultra-thin sleek glass outer layer ring hugging right around the planet
+// Fluffy, bouncy, whisper-thin soap-bubble outer layer hugging right around the planet
 const outerShellVertexShader = /* glsl */ `
+${sharedNoiseGLSL}
+
+uniform float uTime;
+uniform float uAmp;
+uniform float uBass;
+uniform float uMid;
+uniform float uSpeakW;
+uniform float uListenW;
+uniform float uThinkW;
+uniform float uBounce;
+
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
+varying float vBubbleWave;
+
+float getBubbleDisp(vec3 dir) {
+  float energy = 0.08 + uAmp * 0.62 + uBass * 0.42 + uSpeakW * 0.12 + uListenW * 0.12 + uThinkW * 0.10;
+  float lobeA = sin(dir.y * 2.1 - uTime * 2.4) * cos(dir.x * 1.8 + uTime * 1.7);
+  float lobeB = snoise(dir * 0.86 + vec3(uTime * 0.42, -uTime * 0.55, uTime * 0.34));
+  float lobeC = sin(dir.z * 2.35 + uTime * 3.0) * (0.20 + uMid * 0.45);
+  float springFlex = uBounce * (0.65 + 0.35 * sin(dir.y * 2.2 + uTime * 2.8));
+  float wave = (lobeA * 0.45 + lobeB * 0.40 + lobeC * 0.18) * (0.010 + energy * 0.032) + springFlex * 0.022;
+  return clamp(wave, -0.046, 0.052);
+}
 
 void main() {
-  vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+  vec3 dir = normalize(position);
+  float baseRadius = length(position);
+  float disp = getBubbleDisp(dir);
+
+  float eps = 0.04;
+  vec3 refAxis = abs(dir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 tangent = normalize(cross(refAxis, dir));
+  vec3 bitangent = normalize(cross(dir, tangent));
+
+  float dT = getBubbleDisp(normalize(dir + tangent * eps)) - disp;
+  float dB = getBubbleDisp(normalize(dir + bitangent * eps)) - disp;
+  vec3 tangentGrad = tangent * (dT / eps) + bitangent * (dB / eps);
+  vec3 bentNormal = normalize(dir - (tangentGrad / max(baseRadius + disp, 0.1)) * 0.78);
+
+  vec3 posC = dir * (baseRadius + disp);
+  vec4 worldPosition = modelMatrix * vec4(posC, 1.0);
   vWorldPos = worldPosition.xyz;
-  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  vWorldNormal = normalize(mat3(modelMatrix) * bentNormal);
+  vBubbleWave = disp;
   gl_Position = projectionMatrix * viewMatrix * worldPosition;
 }
 `;
 
 const outerShellFragmentShader = /* glsl */ `
+uniform float uTime;
 uniform float uAmp;
 uniform float uSpeakW;
 uniform float uListenW;
 uniform float uThinkW;
+uniform float uBounce;
 
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
+varying float vBubbleWave;
 
 void main() {
   vec3 N = normalize(vWorldNormal);
   vec3 V = normalize(cameraPosition - vWorldPos);
   float ndv = clamp(max(dot(N, V), 0.0), 0.0, 1.0);
-  // Whisper-thin razor-sharp luminous ring hugging the outer perimeter
-  float thinRim = pow(1.0 - ndv, 7.2);
-  float edgeAA = smoothstep(0.0, 0.065, ndv);
-  float alpha = thinRim * edgeAA * (0.42 + uAmp * 0.18 + uSpeakW * 0.1 + uListenW * 0.08 + uThinkW * 0.06);
-  gl_FragColor = vec4(vec3(0.97, 0.985, 1.0), clamp(alpha, 0.0, 0.62));
+
+  // Sleek thin outer membrane with soft cushiony edge glow (never bulky)
+  float thinRim = pow(1.0 - ndv, 6.2);
+  float fluffyPillow = pow(1.0 - ndv, 3.2) * (0.14 + uAmp * 0.10);
+  float edgeAA = smoothstep(0.0, 0.075, ndv);
+
+  // Clean JARVIS-like luminous shimmer synced to speech
+  float swellLift = smoothstep(-0.02, 0.045, vBubbleWave) * (0.08 + uAmp * 0.26 + abs(uBounce) * 0.16);
+  float sheen = 0.92 + 0.08 * sin(vWorldPos.y * 2.4 - uTime * 2.2);
+
+  float alpha = (thinRim * 0.82 + fluffyPillow) * edgeAA * (0.36 + uAmp * 0.34 + uSpeakW * 0.10 + uListenW * 0.08 + uThinkW * 0.06 + swellLift) * sheen;
+  gl_FragColor = vec4(vec3(0.97, 0.985, 1.0), clamp(alpha, 0.0, 0.72));
 }
 `;
 
@@ -441,12 +490,20 @@ export const AICore = React.memo(function AICore({
   const ringPrimaryRef = useRef<THREE.Mesh>(null);
   const ringSecondaryRef = useRef<THREE.Mesh>(null);
 
-  // Audio smoothing refs (zero per-frame allocations)
+  // Audio smoothing & elastic spring bounce refs (zero per-frame allocations)
   const ampRef = useRef(0);
   const bassRef = useRef(0);
   const midRef = useRef(0);
   const trebleRef = useRef(0);
   const scaleRef = useRef(1);
+  const planetBounceRef = useRef(0);
+  const planetBounceVelRef = useRef(0);
+  const shellScaleRef = useRef(1);
+  const shellScaleVelRef = useRef(0);
+  const shellBounceRef = useRef(0);
+  const shellBounceVelRef = useRef(0);
+  const speakSilentTimeRef = useRef(0);
+  const hasRealOutputAudioRef = useRef(false);
 
   // Smooth morph weights per assistant state
   const weightsRef = useRef({
@@ -510,15 +567,19 @@ export const AICore = React.memo(function AICore({
     []
   );
 
-  // Ultra-thin sleek glass outer layer ring hugging right around the planet
+  // Fluffy, bouncy, whisper-thin soap-bubble outer layer hugging right around the planet
   const outerShellMaterial = useMemo(
     () =>
       new THREE.ShaderMaterial({
         uniforms: {
+          uTime: { value: 0 },
           uAmp: { value: 0 },
+          uBass: { value: 0 },
+          uMid: { value: 0 },
           uListenW: { value: 0 },
           uThinkW: { value: 0 },
-          uSpeakW: { value: 0 }
+          uSpeakW: { value: 0 },
+          uBounce: { value: 0 }
         },
         vertexShader: outerShellVertexShader,
         fragmentShader: outerShellFragmentShader,
@@ -673,77 +734,151 @@ export const AICore = React.memo(function AICore({
         let bSum = 0;
         const bEnd = Math.min(8, binCount - 1);
         for (let i = 1; i <= bEnd; i++) bSum += freqDataBuffer.current[i];
-        targetBass = bSum / (Math.max(bEnd, 1) * 255.0);
+        targetBass = Math.min(1.0, (bSum / (Math.max(bEnd, 1) * 255.0)) * 2.1);
 
         let mSum = 0;
         const mEnd = Math.min(44, binCount - 1);
         for (let i = 9; i <= mEnd; i++) mSum += freqDataBuffer.current[i];
-        targetMid = mSum / (Math.max(mEnd - 9 + 1, 1) * 255.0);
+        targetMid = Math.min(1.0, (mSum / (Math.max(mEnd - 9 + 1, 1) * 255.0)) * 2.3);
 
         let tSum = 0;
         const tEnd = Math.min(120, binCount - 1);
         for (let i = 45; i <= tEnd; i++) tSum += freqDataBuffer.current[i];
-        targetTreble = tSum / (Math.max(tEnd - 45 + 1, 1) * 255.0);
+        targetTreble = Math.min(1.0, (tSum / (Math.max(tEnd - 45 + 1, 1) * 255.0)) * 2.4);
 
-        targetAmp = Math.min(1.0, rms * 3.4 + targetMid * 0.75);
-        if (targetAmp < 0.015) targetAmp = 0.04;
-      } catch {
-        targetAmp = 0.16;
-      }
-    } else if (state === 'LISTENING' && analyser) {
-      try {
-        if (freqDataBuffer.current.length !== analyser.frequencyBinCount) {
-          freqDataBuffer.current = new Uint8Array(analyser.frequencyBinCount);
+        const liveSpeechSignal = Math.min(1.0, rms * 5.6 + targetMid * 0.65);
+        if (rms > 0.008 || targetBass > 0.05) {
+          hasRealOutputAudioRef.current = true;
+          speakSilentTimeRef.current = 0;
+          targetAmp = liveSpeechSignal;
+        } else if (!hasRealOutputAudioRef.current) {
+          // If Web Speech API fallback is speaking (bypasses AudioContext), animate natural vocal syllable cadence
+          speakSilentTimeRef.current += dt;
+          if (speakSilentTimeRef.current > 0.18) {
+            const syllable = Math.max(
+              0,
+              Math.sin(time * 7.2) * 0.55 + Math.sin(time * 11.4 + 1.1) * 0.35 + Math.cos(time * 3.8) * 0.25
+            );
+            targetAmp = 0.2 + syllable * 0.65;
+            targetBass = 0.18 + syllable * 0.62;
+            targetMid = 0.2 + syllable * 0.55;
+            targetTreble = 0.12 + syllable * 0.38;
+          }
+        } else {
+          // Authentic pause between spoken words -> let orb relax naturally
+          targetAmp = liveSpeechSignal;
         }
-        analyser.getByteFrequencyData(freqDataBuffer.current);
-        let sum = 0;
-        const end = Math.min(36, freqDataBuffer.current.length);
-        for (let i = 2; i < end; i++) sum += freqDataBuffer.current[i];
-        const micLevel = sum / (Math.max(end - 2, 1) * 255.0);
-        targetAmp = Math.min(1.0, micLevel * 1.45);
-        targetMid = targetAmp * 0.7;
       } catch {
-        targetAmp = 0;
+        targetAmp = 0.35;
       }
-    } else if (state === 'THINKING') {
-      // Smooth internal contemplative wave cadence
-      targetAmp = 0.22 + 0.1 * Math.sin(time * 2.2);
-      targetMid = 0.35 + 0.12 * Math.cos(time * 1.8);
-      targetTreble = 0.25;
-    } else if (state === 'CONNECTING' || state === 'INTERRUPTED') {
-      targetAmp = 0.18 + 0.08 * Math.sin(time * 3.0);
+    } else if (state === 'SPEAKING') {
+      // Fallback vocal syllable wave when no outputAnalyser is attached
+      const syllable = Math.max(
+        0,
+        Math.sin(time * 7.2) * 0.55 + Math.sin(time * 11.4 + 1.1) * 0.35 + Math.cos(time * 3.8) * 0.25
+      );
+      targetAmp = 0.22 + syllable * 0.65;
+      targetBass = 0.2 + syllable * 0.6;
+      targetMid = 0.2 + syllable * 0.5;
+    } else {
+      hasRealOutputAudioRef.current = false;
+      speakSilentTimeRef.current = 0;
+      if (state === 'LISTENING' && analyser) {
+        try {
+          if (freqDataBuffer.current.length !== analyser.frequencyBinCount) {
+            freqDataBuffer.current = new Uint8Array(analyser.frequencyBinCount);
+          }
+          analyser.getByteFrequencyData(freqDataBuffer.current);
+          let sum = 0;
+          const end = Math.min(36, freqDataBuffer.current.length);
+          for (let i = 2; i < end; i++) sum += freqDataBuffer.current[i];
+          const micLevel = sum / (Math.max(end - 2, 1) * 255.0);
+          targetAmp = Math.min(1.0, micLevel * 2.2);
+          targetBass = targetAmp * 0.75;
+          targetMid = targetAmp * 0.7;
+        } catch {
+          targetAmp = 0;
+        }
+      } else if (state === 'THINKING') {
+        // Smooth internal contemplative wave cadence
+        targetAmp = 0.22 + 0.1 * Math.sin(time * 2.2);
+        targetMid = 0.35 + 0.12 * Math.cos(time * 1.8);
+        targetTreble = 0.25;
+      } else if (state === 'CONNECTING' || state === 'INTERRUPTED') {
+        targetAmp = 0.18 + 0.08 * Math.sin(time * 3.0);
+      }
     }
 
-    // 2. Smooth exponential damping for silky liquid motion
-    ampRef.current = THREE.MathUtils.damp(ampRef.current, targetAmp, 8.5, dt);
-    bassRef.current = THREE.MathUtils.damp(bassRef.current, targetBass, 7.5, dt);
-    midRef.current = THREE.MathUtils.damp(midRef.current, targetMid, 9.0, dt);
-    trebleRef.current = THREE.MathUtils.damp(trebleRef.current, targetTreble, 10.0, dt);
+    // 2. Snappy attack on vocal syllables + smooth organic decay between words
+    const ampLambda = targetAmp > ampRef.current ? 24.0 : 10.5;
+    const bassLambda = targetBass > bassRef.current ? 22.0 : 9.5;
+    ampRef.current = THREE.MathUtils.damp(ampRef.current, targetAmp, ampLambda, dt);
+    bassRef.current = THREE.MathUtils.damp(bassRef.current, targetBass, bassLambda, dt);
+    midRef.current = THREE.MathUtils.damp(midRef.current, targetMid, 16.0, dt);
+    trebleRef.current = THREE.MathUtils.damp(trebleRef.current, targetTreble, 16.0, dt);
 
     const w = weightsRef.current;
-    w.idle = THREE.MathUtils.damp(w.idle, state === 'IDLE' || state === 'DISCONNECTED' ? 1 : 0, 4.2, dt);
-    w.listen = THREE.MathUtils.damp(w.listen, state === 'LISTENING' ? 1 : 0, 4.8, dt);
-    w.think = THREE.MathUtils.damp(w.think, state === 'THINKING' ? 1 : 0, 3.8, dt);
-    w.speak = THREE.MathUtils.damp(w.speak, state === 'SPEAKING' ? 1 : 0, 5.2, dt);
-    w.pulse = THREE.MathUtils.damp(w.pulse, state === 'CONNECTING' || state === 'INTERRUPTED' ? 1 : 0, 4.5, dt);
-    w.error = THREE.MathUtils.damp(w.error, state === 'ERROR' ? 1 : 0, 4.0, dt);
+    w.idle = THREE.MathUtils.damp(w.idle, state === 'IDLE' || state === 'DISCONNECTED' ? 1 : 0, 4.5, dt);
+    w.listen = THREE.MathUtils.damp(w.listen, state === 'LISTENING' ? 1 : 0, 6.0, dt);
+    w.think = THREE.MathUtils.damp(w.think, state === 'THINKING' ? 1 : 0, 4.2, dt);
+    w.speak = THREE.MathUtils.damp(w.speak, state === 'SPEAKING' ? 1 : 0, 12.0, dt);
+    w.pulse = THREE.MathUtils.damp(w.pulse, state === 'CONNECTING' || state === 'INTERRUPTED' ? 1 : 0, 5.0, dt);
+    w.error = THREE.MathUtils.damp(w.error, state === 'ERROR' ? 1 : 0, 4.5, dt);
 
     const amp = ampRef.current;
     const bass = bassRef.current;
     const mid = midRef.current;
     const treble = trebleRef.current;
 
-    // Gentle planetary breathing scale (keeps orb cleanly inside thin outer shell ring)
+    const motionMult = reducedMotion ? 0.2 : 1.0;
+
+    // Tight, refined JARVIS-style vocal bounce (~4-7% pulse — crisp, spherical, never bloated)
     const targetScale =
       1.0 +
-      w.speak * (0.012 + bass * 0.042 + amp * 0.018) +
-      w.listen * (0.01 + amp * 0.025) +
-      w.think * (0.012 + Math.sin(time * 1.9) * 0.012) +
-      w.pulse * (Math.sin(time * 2.4) * 0.014);
-    scaleRef.current = THREE.MathUtils.damp(scaleRef.current, targetScale, 7.0, dt);
+      w.speak * (0.008 + bass * 0.036 + amp * 0.026) +
+      w.listen * (0.006 + amp * 0.022) +
+      w.think * (0.008 + Math.sin(time * 2.0) * 0.010) +
+      w.idle * (Math.sin(time * 1.35) * 0.005) +
+      w.pulse * (Math.sin(time * 2.4) * 0.012);
+
+    // Crisp damped spring for subtle JARVIS-like responsiveness without excessive stretch
+    const pForce = (targetScale - scaleRef.current) * 140.0 - planetBounceVelRef.current * 14.0;
+    planetBounceVelRef.current += pForce * dt;
+    scaleRef.current += planetBounceVelRef.current * dt;
     const s = scaleRef.current;
 
-    // 3. Update primary white morphing planet
+    const targetSquash =
+      ((targetScale - 1.0) * 0.16 + (amp - 0.15) * 0.012 * w.speak + Math.sin(time * 2.0) * (0.003 + amp * 0.006)) *
+      motionMult;
+    planetBounceRef.current = THREE.MathUtils.damp(planetBounceRef.current, targetSquash, 14.0, dt);
+
+    // Thin outer bubble layer: slightly bouncier than inner orb, hugging tightly (~6-8% max expansion)
+    const targetShellScale =
+      1.0 +
+      w.speak * (0.014 + bass * 0.052 + amp * 0.038) +
+      w.listen * (0.010 + amp * 0.032) +
+      w.think * (0.012 + Math.sin(time * 2.0 - 0.3) * 0.014) +
+      w.idle * (Math.sin(time * 1.35 - 0.25) * 0.008) +
+      w.pulse * (Math.sin(time * 2.4 - 0.25) * 0.016);
+
+    const sForce = (targetShellScale - shellScaleRef.current) * 115.0 - shellScaleVelRef.current * 10.2;
+    shellScaleVelRef.current += sForce * dt;
+    shellScaleRef.current += shellScaleVelRef.current * dt;
+    const shellS = shellScaleRef.current;
+
+    const targetBubbleWobble =
+      ((targetShellScale - 1.0) * 1.4 + Math.sin(time * 2.4) * (0.015 + amp * 0.045)) * motionMult;
+    const bForce = (targetBubbleWobble - shellBounceRef.current) * 105.0 - shellBounceVelRef.current * 9.0;
+    shellBounceVelRef.current += bForce * dt;
+    shellBounceRef.current += shellBounceVelRef.current * dt;
+
+    if (groupRef.current) {
+      // Subtle weightless float
+      groupRef.current.position.y =
+        (Math.sin(time * 1.4) * 0.012 + (s - 1.0) * 0.12) * motionMult;
+    }
+
+    // 3. Update primary white morphing planet (sleek round silhouette + tight voice bounce)
     const pU = planetMaterial.uniforms;
     pU.uTime.value = time;
     pU.uIdleW.value = w.idle;
@@ -758,15 +893,16 @@ export const AICore = React.memo(function AICore({
     pU.uTreble.value = treble;
 
     if (planetRef.current) {
-      planetRef.current.scale.set(s, s, s);
+      const pStretchY = s * (1.0 + planetBounceRef.current);
+      const pStretchXZ = s * (1.0 - planetBounceRef.current * 0.4);
+      planetRef.current.scale.set(pStretchXZ, pStretchY, pStretchXZ);
       // Graceful axial rotation like a real floating planet
-      const motionMult = reducedMotion ? 0.2 : 1.0;
-      const spinSpeed = (0.055 + w.think * 0.14 + w.speak * 0.05) * motionMult;
+      const spinSpeed = (0.055 + w.think * 0.14 + w.speak * (0.05 + amp * 0.06)) * motionMult;
       planetRef.current.rotation.y += dt * spinSpeed;
       planetRef.current.rotation.x = Math.sin(time * 0.25) * (reducedMotion ? 0.015 : 0.045);
     }
 
-    // 4. Update tight circular atmospheric halo + razor-thin glass outer layer ring
+    // 4. Update tight circular atmospheric halo + sleek bouncy thin bubble outer layer
     const aU = atmoMaterial.uniforms;
     aU.uAmp.value = amp;
     aU.uListenW.value = w.listen;
@@ -774,19 +910,26 @@ export const AICore = React.memo(function AICore({
     aU.uSpeakW.value = w.speak;
 
     if (atmoRef.current) {
-      const atmoScale = s * (1.0 + amp * 0.02);
+      const atmoScale = shellS * (1.0 + amp * 0.025);
       atmoRef.current.scale.set(atmoScale, atmoScale, atmoScale);
     }
 
     const oU = outerShellMaterial.uniforms;
+    oU.uTime.value = time;
     oU.uAmp.value = amp;
+    oU.uBass.value = bass;
+    oU.uMid.value = mid;
     oU.uListenW.value = w.listen;
     oU.uThinkW.value = w.think;
     oU.uSpeakW.value = w.speak;
+    oU.uBounce.value = shellBounceRef.current;
 
     if (outerShellRef.current) {
-      const shellScale = s * (1.0 + amp * 0.018);
-      outerShellRef.current.scale.set(shellScale, shellScale, shellScale);
+      const wobbleSquash = shellBounceRef.current * 0.08;
+      const shY = shellS * (1.0 + wobbleSquash);
+      const shXZ = shellS * (1.0 - wobbleSquash * 0.42);
+      outerShellRef.current.scale.set(shXZ, shY, shXZ);
+      outerShellRef.current.rotation.y -= dt * 0.04 * motionMult;
     }
 
     // 5. Update ultra-fine orbital dust belt

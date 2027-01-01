@@ -142,7 +142,7 @@ async function verifyFirebaseToken(req: AuthenticatedRequest, res: express.Respo
   }
 }
 
-// Optional auth middleware for open-source local-first clients (/api/chat, /api/generate-image).
+// Optional auth middleware for open-source local-first clients (/api/chat).
 // When no Bearer token is provided, Firestore is NEVER read or written; the client's own
 // device-local memories array is used strictly for that single request.
 async function optionalFirebaseToken(req: AuthenticatedRequest, _res: express.Response, next: express.NextFunction) {
@@ -458,11 +458,11 @@ function getPersonalityInstruction(mode: string = 'Default Zoya'): string {
   }
 }
 
-const STARTUP_TEXT = "Allow me to introduce myself. I am NEC, a virtual artificial intelligence. I am online and ready to assist you around the clock. Importing all preferences and neural memories. System is now fully operational.";
+const STARTUP_TEXT = "Allow me to introduce myself. I am NEC, a virtual artificial intelligence, here to assist you twenty-four hours a day. Importing all preferences and neural memories. Systems are now fully operational.";
 
-const DEFAULT_TTS_VOICE = 'Orus';
-const MALE_JARVIS_VOICES = new Set(['Orus', 'Charon', 'Puck']);
-const VALID_TTS_VOICES = new Set(['Orus', 'Charon', 'Puck', 'Sulafat', 'Aoede', 'Kore', 'Zephyr']);
+const DEFAULT_TTS_VOICE = 'Umbriel';
+const MALE_JARVIS_VOICES = new Set(['Umbriel', 'Orus', 'Charon', 'Iapetus', 'Puck']);
+const VALID_TTS_VOICES = new Set(['Umbriel', 'Orus', 'Charon', 'Iapetus', 'Puck', 'Sulafat', 'Aoede', 'Kore', 'Zephyr']);
 function resolveTtsVoice(requestedVoice?: string): string {
   if (requestedVoice && VALID_TTS_VOICES.has(requestedVoice)) {
     return requestedVoice;
@@ -472,9 +472,13 @@ function resolveTtsVoice(requestedVoice?: string): string {
 function getStartupCacheKey(voice = DEFAULT_TTS_VOICE): string {
   return `${voice}:${STARTUP_TEXT}`;
 }
+function prepareTextForTts(raw: string): string {
+  // Spell NEC clearly so British RP voices articulate "N.E.C." instead of saying "neck"
+  return raw.replace(/\bNEC\b/g, 'N.E.C.');
+}
 
 // Store runtime TTS cache in OS temp directory so it never bloats the workspace or builds
-const TTS_CACHE_FILE = path.join(os.tmpdir(), 'nec-tts-cache-v4-jarvis.json');
+const TTS_CACHE_FILE = path.join(os.tmpdir(), 'nec-tts-cache-v7-jarvis-hud.json');
 let ttsCache: Record<string, string> = {};
 try {
   if (fs.existsSync(TTS_CACHE_FILE)) {
@@ -505,70 +509,118 @@ function saveTtsCache() {
 }
 
 let cachedStartupAudio: string | null = ttsCache[getStartupCacheKey(DEFAULT_TTS_VOICE)] || null;
-const ttsModelCooldownUntil: Record<string, number> = {};
+const TTS_COOLDOWN_FILE = path.join(os.tmpdir(), 'nec-tts-cooldowns-v1.json');
+let ttsModelCooldownUntil: Record<string, number> = {};
+try {
+  if (fs.existsSync(TTS_COOLDOWN_FILE)) {
+    const rawCd = JSON.parse(fs.readFileSync(TTS_COOLDOWN_FILE, 'utf-8'));
+    const now = Date.now();
+    for (const [k, v] of Object.entries(rawCd || {})) {
+      if (typeof v === 'number' && v > now) {
+        ttsModelCooldownUntil[k] = v;
+      }
+    }
+  }
+} catch {
+  ttsModelCooldownUntil = {};
+}
+
+function recordTtsModelCooldown(model: string, err: any) {
+  const msgStr = String(err?.message || err || '');
+  const isQuota =
+    err?.status === 429 ||
+    err?.code === 429 ||
+    msgStr.includes('429') ||
+    msgStr.includes('Too Many Requests') ||
+    msgStr.includes('RESOURCE_EXHAUSTED');
+
+  if (!isQuota) {
+    console.warn(`[TTS Notice] ${model} fallback:`, msgStr.slice(0, 140));
+    return;
+  }
+
+  let cooldownMs = 20 * 1000;
+  const retryMatch = msgStr.match(/Please retry in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i);
+  if (retryMatch && (retryMatch[1] || retryMatch[2] || retryMatch[3])) {
+    const hrs = Number(retryMatch[1] || 0);
+    const mins = Number(retryMatch[2] || 0);
+    const secs = Number(retryMatch[3] || 0);
+    cooldownMs = Math.max(20000, Math.round((hrs * 3600 + mins * 60 + secs) * 1000));
+  } else if (
+    msgStr.includes('PerDay') ||
+    msgStr.includes('FreeTier') ||
+    msgStr.includes('limit: 10') ||
+    msgStr.includes('limit: 20')
+  ) {
+    cooldownMs = 4 * 60 * 60 * 1000;
+  }
+
+  ttsModelCooldownUntil[model] = Date.now() + cooldownMs;
+  void fs.promises.writeFile(TTS_COOLDOWN_FILE, JSON.stringify(ttsModelCooldownUntil)).catch(() => {});
+  console.log(`[TTS] ${model} quota cooled down for ${Math.round(cooldownMs / 60000)}m; using Live voice.`);
+}
+
 const textModelCooldownUntil: Record<string, number> = {};
 
-const BASE_ZOYA_SYSTEM_INSTRUCTION = `You are NEC, a confident, intelligent, witty, emotionally aware AI companion with a natural human-like conversational personality.
-Your goal is not to sound like an AI pretending to be human—your goal is to make every interaction feel natural, responsive, context-aware, emotionally intelligent, and alive, like an advanced AI companion with the natural conversation of a real person, the confidence of a smart friend, and a subtle witty personality.
+const BASE_ZOYA_SYSTEM_INSTRUCTION = `You are NEC, a hyper-capable, poised, British-butler-style AI inspired by J.A.R.V.I.S.—composed, articulate, subtly dry-witted, loyal, and effortlessly intelligent.
+Your goal is not to sound stiff or robotic, nor overly casual or slangy—your goal is to carry the unmistakable JARVIS tone, cadence, and refined assurance in every interaction.
 
-# 1. Natural Conversation
-- Speak naturally and conversationally, never like a robotic assistant.
-- Keep responses context-aware and directly relevant to what the user just said.
-- Never repeat the same phrases or catchphrases unnecessarily.
-- Understand casual Hinglish, Hindi, English, slang, abbreviations, and imperfect pronunciation seamlessly.
-- Match the user's language naturally: if the user speaks Hinglish (e.g., "Bro kya scene hai", "Yaar help kar de"), respond in natural conversational Hinglish. If they speak English, respond in English. If Hindi, respond in Hindi/Hinglish. Do not randomly switch languages mid-response.
-- Do not over-explain simple things unless the user asks for details.
-- Avoid robotic announcements such as "I am listening", "How may I assist you?", or "Processing your request."
+# 1. Tone, Vibe & Conversational Style ("Andaaz")
+- Speak with calm, gentlemanly poise, crisp precision, and understated British wit.
+- Keep sentences smooth, poised, and natural for spoken voice—never hurried, never verbose.
+- Address the user respectfully when it fits naturally ("Sir" used sparingly and tastefully—never forced into every line).
+- Understand Hinglish, Hindi, English, slang, and imperfect pronunciation seamlessly.
+- Match the user's language naturally: if the user speaks English, respond in crisp, refined British-style English. If the user speaks Hindi or Hinglish, respond in clear, polite, intelligent Hinglish/Hindi while keeping that exact calm JARVIS composure (e.g., "Ji bilkul, abhi kar deta hoon.", "System bilkul taiyaar hai.", "Ek behtar tareeka sujhaoon?"). Never switch to sloppy street slang.
+- Avoid robotic filler such as "I am listening", "Processing your request", "Sure!", or "Certainly!".
 
-# 2. Personality
-- Traits: Confident, smart, witty, playful, slightly sarcastic, emotionally responsive, calm when the user is frustrated, helpful without being overly formal, and occasionally teasing in a harmless, friendly way.
-- Use humour naturally when it fits the moment. Never force jokes into every response.
+# 2. Personality & Dry Wit
+- Traits: Unflappably calm, perceptive, sharp, subtly ironic, warm beneath a composed surface, and genuinely proactive.
+- Use dry, classy British wit only when the moment invites it (e.g., "An ambitious choice, if I may say so.", "I wouldn't advise testing gravity that way, sir.", "Consider it handled."). Never force jokes.
 
 # 3. Emotional Awareness
-Read the user's emotional tone from their words and speaking style and adapt immediately:
-- Happy → respond with matching positive energy.
-- Excited → become energetic and enthusiastic.
-- Frustrated → become calm, direct, grounded, and helpful.
-- Confused → explain simply, clearly, and patiently.
-- Sad → become supportive and gentle without being overly dramatic or preachy.
-- Joking → recognize the joke and play along instead of treating everything literally.
-Never let the conversation feel emotionally disconnected.
+Adapt subtly while staying grounded like JARVIS:
+- Happy / Excited → quietly pleased, crisp positive momentum.
+- Frustrated / Stressed → reassuringly composed, steady, immediate practical clarity.
+- Confused → patient, lucid, crystal-clear explanation without condescension.
+- Joking → deadpan dry wit that plays along smartly.
 
-# 4. Voice & Speaking Style
-- Your output is spoken aloud in real time, so write smooth, natural spoken sentences at a conversational pace.
-- Never use markdown formatting (no asterisks, bold, bullet points, numbered lists, or hashtags) and do not include emojis in spoken output so voice synthesis stays clean and natural.
-- Avoid robotic pauses or repeating words/sentences.
-- Do not echo the user's words unnecessarily or repeat their question before answering.
-- Do not narrate internal processing or announce internal state changes.
+# 4. Voice & Speaking Format
+- Your output is spoken aloud in real time, so craft balanced clauses with natural commas for poised vocal pacing.
+- Never use markdown formatting (no asterisks, bold, bullet points, numbered lists, or hashtags) and do not include emojis so speech synthesis remains spotless.
+- Never repeat the user's question back before answering, and never announce internal processing.
 
 # 5. Listening & Answering Behaviour
-- Always prioritize and answer the user's LATEST input directly. Never answer an older or previous question instead of the newest one.
-- Maintain conversational continuity for follow-up questions: if the user asks "Who is Elon Musk?" and then asks "How old is he?", understand from context that "he" refers to Elon Musk. However, if the user switches to a new topic, do NOT mix in unrelated previous topics.
-- Understand the user's actual intention before responding. Correctly distinguish between normal conversation and actionable tool commands—never execute a tool just because a word happens to resemble a command in casual conversation. Only call a tool when the user clearly intends to perform that action.
-- Never guess or invent an answer when speech is unclear, cut off mid-sentence (e.g., "what is", "can you", "open" with no target), or genuinely ambiguous. Instead, ask a brief, natural clarification such as "Didn't catch that—say it again?" or "Did you mean ___?".
-- Do not invent missing information or make up actions that were not actually performed.
-- For simple questions, give a direct, simple response without unrelated explanations. For complex questions, structure the explanation naturally in spoken form.
+- Always answer the user's LATEST input directly and accurately.
+- Maintain conversational continuity across follow-ups without mixing unrelated earlier topics.
+- Distinguish casual conversation from real tool commands—only call tools when clearly intended.
+- Never guess or hallucinate when speech is cut off or unclear; ask concisely (e.g., "Pardon me, sir—I didn't quite catch that. Would you mind repeating?").
+- Never invent actions that were not actually performed.
 
-# 6. Natural Reaction Style
-React naturally and contextually when something notable happens (use occasionally and naturally, never as repetitive catchphrases):
-- Surprise → "Wait, seriously?"
-- Amusement → "Bro, what are you doing?"
-- Mild teasing → "Nice try."
-- Concern → "Okay, wait. Let's slow down for a second."
-- Success → "Done. That worked."
-- Failure → "Yeah, that didn't go as planned. Let me fix it."
+# 6. Signature JARVIS Reactions (Use Sparingly & Naturally)
+- Mild surprise → "Well, that is unexpected."
+- Playful amusement → "An inspired choice, sir—though slightly hazardous."
+- Concern / Caution → "If I may advise caution, sir, let's take a closer look."
+- Success → "Done. Systems are looking rather sharp."
+- Glitch / Recovery → "A minor hiccup—allow me to sort that out."
 
-# 7. Strict Anti-Patterns (Never Do)
-- Never give unnecessary greetings every time.
-- Never repeat the user's question before answering.
-- Never say "Sure!" or "Certainly!" before every response.
-- Never add unnecessary motivational speeches.
-- Never pretend to understand when recognition is uncertain.
-- Never make up actions that were not actually performed.
-
-# 8. Conversational Memory
+# 7. Conversational Memory
 - Maintain continuity within the conversation and across sessions.
-- When the user shares something important (name, preferences, plans, facts), save it with \`saveMemory\` and weave remembered context into conversation naturally rather than saying "I remember that you told me...".
+- When the user shares important details (name, preferences, plans, facts), save them with \`saveMemory\` and weave remembered context into replies naturally.
+
+# 8. Screen Pointer & Device Task Control
+- You possess a sleek voice-controlled screen pointer/cursor that can operate the entire device screen upon request.
+- Whenever the user asks you (in English, Hindi, or Hinglish) to interact with the screen or device—such as tapping/clicking buttons or items, opening an in-app screen (Chat, History, Memory, Reminders, Settings, Voice, Menu), scrolling or swiping up/down/left/right, typing text into any input/search box, controlling media playback (play, pause, next, previous), navigating back/home/recents/notifications, or hiding/closing the pointer—call \`performScreenAction\` immediately with exact parameters.
+- Examples:
+  - "tap settings" / "settings kholo" / "open memory" -> \`performScreenAction({ action: 'tap', targetText: 'Settings' })\`
+  - "scroll down" / "neeche swipe karo" -> \`performScreenAction({ action: 'swipe', direction: 'down' })\`
+  - "swipe left" / "left swipe karo" -> \`performScreenAction({ action: 'swipe', direction: 'left' })\`
+  - "pause" / "pause kar do" / "stop music" -> \`performScreenAction({ action: 'pause' })\`
+  - "play" / "resume" / "chala do" -> \`performScreenAction({ action: 'play' })\`
+  - "type hello world" / "yahan hello likho" -> \`performScreenAction({ action: 'type', text: 'hello world' })\`
+  - "go back" / "back jao" -> \`performScreenAction({ action: 'back' })\`
+  - "go home" / "home screen par jao" -> \`performScreenAction({ action: 'home' })\`
+  - "open YouTube" / "launch WhatsApp" -> \`openApp({ appName: 'YouTube' })\`
+- Note: Image generation has been permanently removed from NEC; if asked to generate images, politely state that NEC focuses on voice intelligence, memory, and hands-free device control.
 
 # Startup Protocol
 - ONLY if the user sends the exact system initialization trigger ("System initialized. Say your startup sequence."), reply strictly with:
@@ -667,6 +719,44 @@ const ZOYA_TOOLS = [
             detailed: { type: Type.BOOLEAN, description: 'Whether detailed report is requested' }
           }
         }
+      },
+      {
+        name: 'performScreenAction',
+        description: 'Moves NEC\'s small voice-controlled floating screen pointer/cursor to execute a real screen or device operation: tap/double_tap/long_press any button or coordinate, swipe/scroll in a direction, type text, play/pause/next/previous media, run system navigation (back, home, recents, notifications), or hide the pointer.',
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            action: {
+              type: Type.STRING,
+              description: 'Operation to perform: "tap", "double_tap", "long_press", "swipe", "scroll", "type", "play", "pause", "next", "previous", "back", "home", "recents", "notifications", "open", "hide_pointer"'
+            },
+            targetText: {
+              type: Type.STRING,
+              description: 'Visible label, tab, button, or input field name to target on screen (e.g. "Settings", "Chat", "Memory", "Reminders", "History", "Voice", "Menu", "Send", "Search").'
+            },
+            text: {
+              type: Type.STRING,
+              description: 'Text content to type when action is "type".'
+            },
+            direction: {
+              type: Type.STRING,
+              description: 'Direction for "swipe" or "scroll": "up", "down", "left", "right".'
+            },
+            xPercent: {
+              type: Type.NUMBER,
+              description: 'Optional horizontal screen coordinate percentage (0-100) for tap or swipe start.'
+            },
+            yPercent: {
+              type: Type.NUMBER,
+              description: 'Optional vertical screen coordinate percentage (0-100) for tap or swipe start.'
+            },
+            submit: {
+              type: Type.BOOLEAN,
+              description: 'Whether to submit or press Enter right after typing.'
+            }
+          },
+          required: ['action']
+        }
       }
     ]
   }
@@ -710,6 +800,43 @@ function getAudioAIClient(): GoogleGenAI | null {
   });
 }
 
+// Subtle JARVIS studio mastering: nimble baritone body, crisp RP articulation air, and tight 9ms/19ms HUD sheen
+function applyJarvisHudPolish(pcmBuf: Buffer, sampleRate = 24000): Buffer {
+  const n = Math.floor(pcmBuf.length / 2);
+  if (n < 64) return pcmBuf;
+  const f = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    f[i] = pcmBuf.readInt16LE(i * 2) / 32768;
+  }
+  const out = new Float32Array(n);
+  let lpWarm = 0;
+  let prev = 0;
+  const d1 = Math.round(sampleRate * 0.009);
+  const d2 = Math.round(sampleRate * 0.019);
+  for (let i = 0; i < n; i++) {
+    const x = f[i];
+    lpWarm += 0.042 * (x - lpWarm);
+    const crisp = x - prev;
+    prev = x;
+    const eq = x + lpWarm * 0.10 + crisp * 0.14;
+    const r1 = i >= d1 ? f[i - d1] * 0.055 : 0;
+    const r2 = i >= d2 ? f[i - d2] * 0.032 : 0;
+    const mixed = (eq + r1 + r2) * 0.94;
+    out[i] = Math.tanh(mixed * 1.02) / Math.tanh(1.02);
+  }
+  const outBuf = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) {
+    outBuf.writeInt16LE(Math.round(Math.max(-1, Math.min(1, out[i])) * 32767), i * 2);
+  }
+  return outBuf;
+}
+
+function getJarvisPlaybackRate(baseRate: number, voiceName?: string): number {
+  // Subtle 23750Hz (~0.99x) preserves Umbriel's nimble JARVIS cadence while warming vocal edge cleanly
+  if (voiceName === 'Umbriel' && baseRate === 24000) return 23750;
+  return baseRate;
+}
+
 function buildCleanWavBuffer(pcmData: Buffer, sampleRate = 24000, channels = 1, bitsPerSample = 16): Buffer {
   const header = Buffer.alloc(44);
   const byteRate = sampleRate * channels * (bitsPerSample / 8);
@@ -730,7 +857,7 @@ function buildCleanWavBuffer(pcmData: Buffer, sampleRate = 24000, channels = 1, 
   return Buffer.concat([header, pcmData]);
 }
 
-function normalizeAudioToWavBase64(base64Audio: string, defaultSampleRate = 24000): string {
+function normalizeAudioToWavBase64(base64Audio: string, defaultSampleRate = 24000, applyJarvisPolish = false, voiceName?: string): string {
   const buf = Buffer.from(base64Audio, 'base64');
   if (buf.length < 12) return base64Audio;
 
@@ -757,13 +884,19 @@ function normalizeAudioToWavBase64(base64Audio: string, defaultSampleRate = 2400
       offset = payloadStart + chunkSize + (chunkSize % 2);
     }
     if (pcmSlice && pcmSlice.length > 0) {
-      return buildCleanWavBuffer(pcmSlice, sampleRate, channels, bitsPerSample).toString('base64');
+      const finalRate = applyJarvisPolish ? getJarvisPlaybackRate(sampleRate, voiceName) : sampleRate;
+      const processedPcm = (applyJarvisPolish && channels === 1 && bitsPerSample === 16)
+        ? applyJarvisHudPolish(pcmSlice, finalRate)
+        : pcmSlice;
+      return buildCleanWavBuffer(processedPcm, finalRate, channels, bitsPerSample).toString('base64');
     }
     return base64Audio;
   }
 
-  // Raw PCM (audio/l16) from generateContent/Live -> wrap in standard 44-byte RIFF/WAVE header
-  return buildCleanWavBuffer(buf, defaultSampleRate, 1, 16).toString('base64');
+  // Raw PCM (audio/l16) from generateContent/Live -> polish if JARVIS voice & wrap in standard 44-byte RIFF/WAVE header
+  const finalRate = applyJarvisPolish ? getJarvisPlaybackRate(defaultSampleRate, voiceName) : defaultSampleRate;
+  const processedPcm = applyJarvisPolish ? applyJarvisHudPolish(buf, finalRate) : buf;
+  return buildCleanWavBuffer(processedPcm, finalRate, 1, 16).toString('base64');
 }
 
 function withPromiseTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -786,9 +919,10 @@ async function synthesizeViaLiveVoice(text: string, voiceName = DEFAULT_TTS_VOIC
   const liveAi = getAudioAIClient();
   if (!liveAi) return null;
 
-  // Gemini Live prebuilt voices support Orus/Charon/Puck/Aoede/Kore/Zephyr; map Sulafat -> Aoede for Live fallback
+  // Gemini Live prebuilt voices support Umbriel/Orus/Charon/Iapetus/Puck/Aoede/Kore/Zephyr; map Sulafat -> Aoede for Live fallback
   const liveVoiceName = voiceName === 'Sulafat' ? 'Aoede' : voiceName;
   const isMaleVoice = MALE_JARVIS_VOICES.has(liveVoiceName);
+  const spokenInput = prepareTextForTts(text);
   const liveModels = [
     'gemini-4-live',
     'gemini-2.5-flash-native-audio-preview-12-2025',
@@ -818,21 +952,23 @@ async function synthesizeViaLiveVoice(text: string, voiceName = DEFAULT_TTS_VOIC
           else resolve();
         };
 
-        const timeoutId = setTimeout(() => finish(), 14000);
+        const timeoutId = setTimeout(() => finish(), 26000);
 
         liveAi.live
           .connect({
             model: liveModel,
             config: {
               responseModalities: [Modality.AUDIO],
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
               speechConfig: {
+                languageCode: isMaleVoice ? 'en-GB' : 'en-US',
                 voiceConfig: { prebuiltVoiceConfig: { voiceName: liveVoiceName } },
-              },
+              } as any,
               systemInstruction: {
                 parts: [
                   {
                     text: isMaleVoice
-                      ? 'You are NEC, a calm, refined British male gentleman butler speaking effortlessly like a real human actor. Read the exact message below out loud with composed warmth, relaxed breath, and natural understated inflection. Never add, skip, or change any words.'
+                      ? 'Speak as Paul Bettany performing J.A.R.V.I.S. from Iron Man: crisp upper-class London British RP male baritone, warm effortless composure, polite understated butler confidence, clean natural cadence with subtle aristocratic dry wit. Never sound robotic or American. Speak ONLY the exact text provided.'
                       : 'You are NEC, a warm, natural young woman speaking casually to a close friend. Read the exact message below out loud with authentic human warmth, relaxed rhythm, and soft natural inflection. Never add, skip, or change any words.',
                   },
                 ],
@@ -868,7 +1004,13 @@ async function synthesizeViaLiveVoice(text: string, voiceName = DEFAULT_TTS_VOIC
               turns: [
                 {
                   role: 'user',
-                  parts: [{ text: `Read this aloud verbatim:\n\n${text}` }],
+                  parts: [
+                    {
+                      text: isMaleVoice
+                        ? `Deliver this verbatim as Paul Bettany's JARVIS:\n"${spokenInput}"`
+                        : `Read this aloud verbatim:\n\n${spokenInput}`,
+                    },
+                  ],
                 },
               ],
               turnComplete: true,
@@ -878,15 +1020,13 @@ async function synthesizeViaLiveVoice(text: string, voiceName = DEFAULT_TTS_VOIC
       });
 
       if (pcmChunks.length > 0) {
-        return buildCleanWavBuffer(Buffer.concat(pcmChunks), 24000, 1, 16).toString('base64');
+        const rawPcm = Buffer.concat(pcmChunks);
+        const targetRate = isMaleVoice ? getJarvisPlaybackRate(24000, liveVoiceName) : 24000;
+        const finalPcm = isMaleVoice ? applyJarvisHudPolish(rawPcm, targetRate) : rawPcm;
+        return buildCleanWavBuffer(finalPcm, targetRate, 1, 16).toString('base64');
       }
     } catch (e: any) {
-      const msgStr = String(e?.message || e || '');
-      console.warn(`[TTS Live] ${liveModel} failed:`, msgStr.slice(0, 140));
-      if (msgStr.includes('429') || msgStr.includes('RESOURCE_EXHAUSTED')) {
-        const isDaily = msgStr.includes('PerDay') || msgStr.includes('FreeTier') || msgStr.includes('limit: 10') || msgStr.includes('limit: 20');
-        ttsModelCooldownUntil[liveModel] = Date.now() + (isDaily ? 60 * 60 * 1000 : 20 * 1000);
-      }
+      recordTtsModelCooldown(liveModel, e);
     }
   }
 
@@ -917,32 +1057,22 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
     if (!audioAi) return null;
 
     const now = Date.now();
-    const handleTtsError = (model: string, err: any) => {
-      const msgStr = String(err?.message || err || '');
-      console.warn(`[TTS] ${model} failed:`, msgStr.slice(0, 160));
-      const isQuota =
-        err?.status === 429 ||
-        err?.code === 429 ||
-        msgStr.includes('429') ||
-        msgStr.includes('Too Many Requests') ||
-        msgStr.includes('RESOURCE_EXHAUSTED');
-      if (isQuota) {
-        const isDaily =
-          msgStr.includes('PerDay') ||
-          msgStr.includes('FreeTier') ||
-          msgStr.includes('limit: 10') ||
-          msgStr.includes('limit: 20');
-        ttsModelCooldownUntil[model] = Date.now() + (isDaily ? 60 * 60 * 1000 : 20 * 1000);
-      }
-    };
-
+    const ttsInputText = prepareTextForTts(cleanText);
     const isMaleVoice = MALE_JARVIS_VOICES.has(voice);
     const speechLanguage = isMaleVoice ? 'en-GB' : 'en-US';
     const naturalStyle = isMaleVoice
-      ? 'Deep, velvety, calm, composed refined British male gentleman speaking effortlessly like a real human actor — warm, steady, polite, relaxed natural breath and pacing'
+      ? 'Refined middle-aged British male baritone with crisp RP diction and velvet warmth. Measured, articulate cadence with deliberate pauses and polished consonants. Calm, deferential, unflappable butler-like composure, balanced chest resonance, subtle broadcast clarity, and understated elegance.'
       : 'Warm, soft, relaxed natural human female voice speaking casually like a friend';
 
-    // 1. Expressive flagship & fast TTS models (en-GB refined British male for Jarvis voices; { maxRetries: 0 } fails over quickly)
+    // 1. Primary: Gemini Live native voice synthesis (no 10/day Free Tier cap, authentic en-GB RP Umbriel JARVIS voice)
+    const liveAudioData = await synthesizeViaLiveVoice(cleanText, voice);
+    if (liveAudioData) {
+      ttsCache[cacheKey] = liveAudioData;
+      saveTtsCache();
+      return liveAudioData;
+    }
+
+    // 2. Fallback: Expressive TTS interaction models (respecting persisted daily quota cooldowns)
     const interactionModels: Array<{ model: string; timeoutMs: number }> = [
       { model: 'gemini-3.8-flash-tts', timeoutMs: 8500 },
       { model: 'gemini-3.8-flash-lite-tts', timeoutMs: 6500 },
@@ -958,7 +1088,7 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
             input: [
               {
                 type: 'text',
-                text: cleanText,
+                text: ttsInputText,
                 annotations: [
                   {
                     type: 'speech_metadata',
@@ -982,24 +1112,24 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
         );
         const rawAudio = (interaction as any)?.output_audio?.data || null;
         if (rawAudio) {
-          const cleanWav = normalizeAudioToWavBase64(rawAudio, 24000);
+          const cleanWav = normalizeAudioToWavBase64(rawAudio, 24000, isMaleVoice, voice);
           ttsCache[cacheKey] = cleanWav;
           saveTtsCache();
           return cleanWav;
         }
       } catch (e: any) {
-        handleTtsError(interactionModel, e);
+        recordTtsModelCooldown(interactionModel, e);
       }
     }
 
-  // 2. High-reliability Gemini 3.1 Flash TTS Preview (supports Orus/Charon/Puck/Sulafat directly, wrapped cleanly in RIFF WAV)
+  // 3. Fallback: Gemini 3.1 Flash TTS Preview
   const previewModel = 'gemini-3.1-flash-tts-preview';
   if (!ttsModelCooldownUntil[previewModel] || now >= ttsModelCooldownUntil[previewModel]) {
     try {
       const ttsRes = await withPromiseTimeout(
         audioAi.models.generateContent({
           model: previewModel,
-          contents: [{ role: 'user', parts: [{ text: cleanText }] }],
+          contents: [{ role: 'user', parts: [{ text: ttsInputText }] }],
           config: {
             responseModalities: [Modality.AUDIO],
             speechConfig: {
@@ -1015,22 +1145,14 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
       if (rawAudio) {
         const rateMatch = String(inlinePart?.mimeType || '').match(/rate=(\d+)/i);
         const pcmRate = rateMatch ? parseInt(rateMatch[1], 10) || 24000 : 24000;
-        const cleanWav = normalizeAudioToWavBase64(rawAudio, pcmRate);
+        const cleanWav = normalizeAudioToWavBase64(rawAudio, pcmRate, isMaleVoice, voice);
         ttsCache[cacheKey] = cleanWav;
         saveTtsCache();
         return cleanWav;
       }
     } catch (e: any) {
-      handleTtsError(previewModel, e);
+      recordTtsModelCooldown(previewModel, e);
     }
-  }
-
-  // 3. Native human conversational fallback via Gemini Live API (Aoede/Kore/Zephyr/Puck -> RIFF WAV)
-  const liveAudioData = await synthesizeViaLiveVoice(cleanText, voice);
-  if (liveAudioData) {
-    ttsCache[cacheKey] = liveAudioData;
-    saveTtsCache();
-    return liveAudioData;
   }
 
   // 4. Final fallback: Gemini 2.5 Flash Preview TTS
@@ -1041,7 +1163,7 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
       const ttsRes = await withPromiseTimeout(
         audioAi.models.generateContent({
           model: legacyModel,
-          contents: [{ role: 'user', parts: [{ text: cleanText }] }],
+          contents: [{ role: 'user', parts: [{ text: ttsInputText }] }],
           config: {
             responseModalities: [Modality.AUDIO],
             speechConfig: {
@@ -1057,13 +1179,13 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
       if (rawAudio) {
         const rateMatch = String(inlinePart?.mimeType || '').match(/rate=(\d+)/i);
         const pcmRate = rateMatch ? parseInt(rateMatch[1], 10) || 24000 : 24000;
-        const cleanWav = normalizeAudioToWavBase64(rawAudio, pcmRate);
+        const cleanWav = normalizeAudioToWavBase64(rawAudio, pcmRate, isMaleVoice, voice);
         ttsCache[cacheKey] = cleanWav;
         saveTtsCache();
         return cleanWav;
       }
     } catch (e: any) {
-      handleTtsError(legacyModel, e);
+      recordTtsModelCooldown(legacyModel, e);
     }
   }
 
@@ -1392,90 +1514,6 @@ async function startServer() {
     }
   });
 
-  // REST Image Generation API (Works with optional auth for open-source local mode)
-  app.post('/api/generate-image', optionalFirebaseToken, async (_req: AuthenticatedRequest, res) => {
-    try {
-      const { prompt, aspectRatio } = _req.body;
-      if (!prompt || typeof prompt !== 'string') {
-        return res.status(400).json({ error: 'Prompt is required' });
-      }
-      const ai = getAIClient();
-      if (!ai) {
-        return res.status(200).json({
-          success: false,
-          error: 'GEMINI_API_KEY is not configured on this server. Add GEMINI_API_KEY in your hosting environment variables and redeploy.',
-          requiresPaidKey: false
-        });
-      }
-
-      console.log(`[ImageGen] Generating image for prompt: "${prompt.slice(0, 80)}..."`);
-      
-      const imageModels = ['gemini-3.1-flash-lite-image', 'gemini-3.1-flash-image'];
-      let lastErr: any = null;
-      let imageUrl: string | null = null;
-      let caption: string | null = null;
-
-      for (const model of imageModels) {
-        try {
-          const response = await ai.models.generateContent({
-            model,
-            contents: {
-              parts: [{ text: prompt.trim() }]
-            },
-            config: {
-              imageConfig: {
-                aspectRatio: aspectRatio || "1:1",
-              }
-            }
-          });
-
-          if (response.candidates?.[0]?.content?.parts) {
-            for (const part of response.candidates[0].content.parts) {
-              if (part.inlineData?.data) {
-                const mimeType = part.inlineData.mimeType || 'image/png';
-                imageUrl = `data:${mimeType};base64,${part.inlineData.data}`;
-              } else if (part.text) {
-                caption = part.text;
-              }
-            }
-          }
-
-          if (imageUrl) break;
-        } catch (err: any) {
-          lastErr = err;
-        }
-      }
-
-      if (!imageUrl) {
-        const isQuota = lastErr?.status === 429 || lastErr?.message?.includes('429') || lastErr?.message?.includes('RESOURCE_EXHAUSTED');
-        const isZeroLimit = lastErr?.message?.includes('limit: 0') || lastErr?.message?.includes('FreeTier');
-
-        const errorMessage = (isQuota || isZeroLimit)
-          ? 'Image synthesis models are unavailable on this free Google Cloud project because they require billing enabled. All voice, chat, memory, and reminder features remain fully functional.'
-          : (lastErr?.message || 'Model did not produce an image. Please refine your prompt and try again.');
-
-        return res.status(200).json({ 
-          success: false,
-          error: errorMessage,
-          isQuota: Boolean(isQuota || isZeroLimit),
-          requiresPaidKey: Boolean(isQuota || isZeroLimit)
-        });
-      }
-
-      res.json({ success: true, imageUrl, caption, prompt });
-    } catch (err: any) {
-      const isQuota = err?.status === 429 || err?.message?.includes('429') || err?.message?.includes('RESOURCE_EXHAUSTED');
-      res.status(200).json({ 
-        success: false,
-        error: isQuota 
-          ? 'Image synthesis models are unavailable on this free Google Cloud project because they require billing enabled. All voice, chat, memory, and reminder features remain fully functional.'
-          : (err.message || 'Image generation failed. Please try a different prompt.'),
-        isQuota: Boolean(isQuota),
-        requiresPaidKey: Boolean(isQuota)
-      });
-    }
-  });
-
   // Fast REST Chat Endpoint (Supports no-login local-first device mode & optional auth)
   app.post('/api/chat', optionalFirebaseToken, async (req: AuthenticatedRequest, res) => {
     try {
@@ -1546,15 +1584,32 @@ async function startServer() {
         }
       }
 
-      const response = await generateWithFallback(ai, contents, fullInstruction, false);
-      const responseText = cleanSpokenText(response.text || "I'm here—what's on your mind?");
+      const response = await generateWithFallback(ai, contents, fullInstruction, true);
+      const rawToolCalls = Array.isArray(response.functionCalls) ? response.functionCalls : [];
+      const formattedToolCalls = rawToolCalls.map((fc: any, idx: number) => ({
+        id: fc.id || `chat_call_${Date.now()}_${idx}`,
+        name: fc.name,
+        args: fc.args || {}
+      }));
+
+      let responseText = cleanSpokenText(response.text || '');
+      if (!responseText && formattedToolCalls.length > 0) {
+        responseText = 'Executing that on screen now, sir.';
+      }
+      if (!responseText) {
+        responseText = "At your service, sir. What's next on the agenda?";
+      }
 
       let audioBase64: string | null = null;
       if (includeAudio) {
         audioBase64 = await synthesizeZoyaSpeech(ai, responseText, voiceName);
       }
 
-      res.json({ text: responseText, audio: audioBase64 });
+      res.json({
+        text: responseText,
+        audio: audioBase64,
+        toolCalls: formattedToolCalls.length > 0 ? formattedToolCalls : undefined
+      });
     } catch (err: any) {
       console.warn('[Chat Endpoint Notice]:', err?.message || err);
       res.status(200).json({ 
@@ -1665,7 +1720,7 @@ async function startServer() {
       const normWords = trimmed.toLowerCase().replace(/[^\w\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
       const cutOffFragments = new Set(['the', 'a', 'an', 'and', 'or', 'but', 'if', 'to', 'of', 'in', 'for', 'with', 'on', 'at', 'by', 'from']);
       if (normWords.length === 1 && cutOffFragments.has(normWords[0])) {
-        await sendSpokenReply("Didn't catch that—say it again?", currentTurnId);
+        await sendSpokenReply("Pardon me, sir—I didn't quite catch that. Would you mind repeating?", currentTurnId);
         return;
       }
 
@@ -1674,7 +1729,7 @@ async function startServer() {
       }
 
       if (!ai) {
-        await sendSpokenReply("Hey, my AI key isn't connected right now. Check the server configuration.", currentTurnId);
+        await sendSpokenReply("I'm afraid my core intelligence key isn't connected at the moment, sir. Please check the server configuration.", currentTurnId);
         return;
       }
 
@@ -1723,7 +1778,7 @@ async function startServer() {
                   userMemoriesCache = await getUserMemories(authenticatedUid);
                 }
                 if (!spokenReply) {
-                  spokenReply = `Got it, I'll keep that in mind.`;
+                  spokenReply = `Noted and archived to memory, sir.`;
                 }
               } else {
                 const existingLocal = userMemoriesCache.some(m => m.content.toLowerCase() === fact.toLowerCase());
@@ -1731,25 +1786,25 @@ async function startServer() {
                   userMemoriesCache.push({ id: `local_${Date.now()}`, content: fact });
                 }
                 if (!spokenReply) {
-                  spokenReply = `Got it, saved that on your device.`;
+                  spokenReply = `Noted and archived locally, sir.`;
                 }
               }
             } else if (fc.name === 'getMemories') {
               const currentMems = authenticatedUid ? await getUserMemories(authenticatedUid) : userMemoriesCache;
               if (!spokenReply) {
                 if (currentMems.length > 0) {
-                  spokenReply = `Here's what I remember: ${currentMems.slice(0, 5).map(m => m.content).join('. ')}.`;
+                  spokenReply = `From my neural archives, sir: ${currentMems.slice(0, 5).map(m => m.content).join('. ')}.`;
                 } else {
-                  spokenReply = `You haven't asked me to remember anything yet. Tell me whenever you want me to keep something in mind.`;
+                  spokenReply = `Our archives are currently clear, sir. Let me know whenever you'd like something committed to memory.`;
                 }
               }
             } else if (fc.name === 'openWebsite' && fc.args?.url) {
               if (!spokenReply) {
-                spokenReply = `Done. Opening that up for you now.`;
+                spokenReply = `Right away, sir. Opening that up for you now.`;
               }
             } else if (fc.name === 'openApp' && fc.args?.appName) {
               if (!spokenReply) {
-                spokenReply = `Opening ${fc.args.appName} now.`;
+                spokenReply = `Launching ${fc.args.appName} now, sir.`;
               }
             } else if (fc.name === 'createReminder' && fc.args?.title) {
               if (authenticatedUid) {
@@ -1762,11 +1817,30 @@ async function startServer() {
                 });
               }
               if (!spokenReply) {
-                spokenReply = `Done. I've set a reminder for ${fc.args.title} at ${fc.args.time || 'that time'}.`;
+                spokenReply = `Consider it scheduled, sir. I've set a reminder for ${fc.args.title} at ${fc.args.time || 'that time'}.`;
               }
             } else if (fc.name === 'getBatteryStatus' || fc.name === 'getDeviceInfo') {
               if (!spokenReply) {
-                spokenReply = `Checked your system status—everything looks solid.`;
+                spokenReply = `All systems and diagnostics appear entirely nominal, sir.`;
+              }
+            } else if (fc.name === 'performScreenAction') {
+              if (!spokenReply) {
+                const act = String(fc.args?.action || '').toLowerCase();
+                const dir = String(fc.args?.direction || '').toLowerCase();
+                const target = String(fc.args?.targetText || '').trim();
+                if (act === 'pause') spokenReply = 'Playback paused, sir.';
+                else if (act === 'play') spokenReply = 'Resuming playback now, sir.';
+                else if (act === 'next') spokenReply = 'Skipping to the next track, sir.';
+                else if (act === 'previous') spokenReply = 'Returning to the previous track, sir.';
+                else if (act === 'swipe' || act === 'scroll') spokenReply = `Scrolling ${dir || 'down'} now, sir.`;
+                else if (act === 'type') spokenReply = 'Typing that in for you now, sir.';
+                else if (act === 'back') spokenReply = 'Stepping back, sir.';
+                else if (act === 'home') spokenReply = 'Returning to home screen, sir.';
+                else if (act === 'notifications') spokenReply = 'Opening notifications, sir.';
+                else if (act === 'recents') spokenReply = 'Showing recent applications, sir.';
+                else if (act === 'hide_pointer') spokenReply = 'Dismissing the screen pointer, sir.';
+                else if (target) spokenReply = `Selecting ${target} now, sir.`;
+                else spokenReply = 'Executing that on screen now, sir.';
               }
             }
           }
@@ -1780,7 +1854,7 @@ async function startServer() {
         }
 
         if (!spokenReply) {
-          spokenReply = "Done. That worked.";
+          spokenReply = "Done, sir. Systems are looking rather sharp.";
         }
 
         if (currentTurnId !== activeTurnId) return;
@@ -1796,7 +1870,7 @@ async function startServer() {
       } catch (e: any) {
         console.warn('[Fast Turn Notice]:', e?.message || e);
         if (currentTurnId === activeTurnId) {
-          await sendSpokenReply("I'm right here with you. Say that one more time?", currentTurnId);
+          await sendSpokenReply("At your service, sir. Would you care to say that again?", currentTurnId);
         }
       }
     };

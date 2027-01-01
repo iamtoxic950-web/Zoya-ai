@@ -539,7 +539,7 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
                   </span>
                 </div>
                 <div className="text-[11px] text-white/45 mt-1">
-                  Enables optional screen-assisted voice actions after your explicit approval.
+                  Enables NEC&apos;s voice-controlled screen pointer to tap, swipe, type, and control media across any app.
                 </div>
               </div>
               <button
@@ -575,7 +575,7 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
                   </span>
                 </div>
                 <div className="text-[11px] text-white/45 mt-1">
-                  Shows a compact status pill above other apps when voice is active.
+                  Displays the floating voice status pill and small screen cursor above other apps.
                 </div>
               </div>
               {!overlayGranted ? (
@@ -755,9 +755,11 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
 
           <div className="flex flex-wrap gap-2">
             {([
-              { id: 'Orus', label: 'Orus (Jarvis)' },
+              { id: 'Umbriel', label: 'Umbriel (Pure Jarvis)' },
+              { id: 'Iapetus', label: 'Iapetus (British)' },
+              { id: 'Orus', label: 'Orus (RP)' },
               { id: 'Charon', label: 'Charon (Deep)' },
-              { id: 'Puck', label: 'Puck (British)' },
+              { id: 'Puck', label: 'Puck' },
               { id: 'Sulafat', label: 'Sulafat' },
               { id: 'Aoede', label: 'Aoede' },
               { id: 'Kore', label: 'Kore' },

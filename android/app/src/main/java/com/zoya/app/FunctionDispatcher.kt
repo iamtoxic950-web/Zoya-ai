@@ -47,6 +47,27 @@ class FunctionDispatcher(private val context: Context) {
                 val textToTap = args.getString("textToTap")
                 result.put("success", accessibilityManager.performAction(action, textToTap))
             }
+            "performScreenAction" -> {
+                val action = args.getString("action") ?: "tap"
+                val targetText = args.getString("targetText")
+                val text = args.getString("text")
+                val direction = args.getString("direction")
+                val xPct = if (args.has("xPercent") && !args.isNull("xPercent")) args.optDouble("xPercent", -1.0) else -1.0
+                val yPct = if (args.has("yPercent") && !args.isNull("yPercent")) args.optDouble("yPercent", -1.0) else -1.0
+                val submit = args.optBoolean("submit", false)
+
+                val (ok, message) = accessibilityManager.performScreenAction(
+                    action,
+                    targetText,
+                    text,
+                    direction,
+                    xPct,
+                    yPct,
+                    submit
+                )
+                result.put("success", ok)
+                result.put("message", message)
+            }
             "getDeviceInfo" -> {
                 result.put("info", deviceManager.getDeviceInfo())
             }

@@ -26,6 +26,40 @@ class AccessibilityManager(private val context: Context) {
         val service = ZoyaAccessibilityService.instance ?: return false
         return service.performAction(action, textToTap)
     }
+
+    fun performScreenAction(
+        action: String,
+        targetText: String?,
+        text: String?,
+        direction: String?,
+        xPercent: Double,
+        yPercent: Double,
+        submit: Boolean
+    ): Pair<Boolean, String> {
+        val norm = action.trim().lowercase()
+        val pointer = ZoyaScreenPointer.getInstance(context)
+        val dm = context.resources.displayMetrics
+        val w = dm.widthPixels.toFloat().coerceAtLeast(320f)
+        val h = dm.heightPixels.toFloat().coerceAtLeast(480f)
+
+        if (norm == "hide_pointer" || norm == "hide") {
+            pointer.hide()
+            return Pair(true, "Screen pointer hidden")
+        }
+
+        if (norm == "play" || norm == "pause" || norm == "next" || norm == "previous" || norm == "prev") {
+            pointer.showAction(w * 0.5f, h * 0.5f, norm.replaceFirstChar { it.uppercase() })
+            val ok = ZoyaAccessibilityService.performMediaKey(context, norm)
+            return Pair(ok, "Media $norm executed")
+        }
+
+        val service = ZoyaAccessibilityService.instance
+        if (service == null) {
+            return Pair(false, "Enable NEC Accessibility Service in Android Settings to allow screen gestures.")
+        }
+
+        return service.executeScreenCommand(action, targetText, text, direction, xPercent, yPercent, submit)
+    }
 }
 
 class OverlayManager(private val context: Context) {

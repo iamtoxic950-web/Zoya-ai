@@ -7,6 +7,7 @@ import { reminderService } from '../services/ReminderService';
 import { ZoyaNativeBridge, isNativeAndroid } from '../services/ZoyaNativeBridge';
 import { zoyaAndroid } from '../services/ZoyaAndroidService';
 import { routeCommandIntent } from '../services/CommandRouter';
+import { screenPointerController } from '../services/ScreenPointerController';
 
 export interface HudMessage {
   id: string;
@@ -129,6 +130,14 @@ export function useVoiceAssistant() {
           analysis = "Scanning Database Records...";
           action = "Decrypting Memory Bank...";
           success = "Memories Retrieved";
+        } else if (call.name === 'performScreenAction') {
+          const act = String(call.args?.action || 'tap');
+          const tgt = call.args?.targetText ? ` ${call.args.targetText}` : '';
+          input = `Pointer: ${act}${tgt}`;
+          intent = "Screen Pointer Control";
+          analysis = "Locating Screen Target...";
+          action = `Executing ${act}...`;
+          success = "Screen Action Complete";
         }
 
         return { input, intent, analysis, action, success };
@@ -140,8 +149,11 @@ export function useVoiceAssistant() {
       }
 
       let response: any;
-      if (call.name === 'openWebsite') {
+      if (call.name === 'performScreenAction') {
+        response = await screenPointerController.executeAction(call.args || {});
+      } else if (call.name === 'openWebsite') {
         const url = call.args.url;
+        await screenPointerController.showAppLaunchHint('Open Link');
         window.open(url, '_blank');
         response = { success: true, opened_url: url };
       } else if (call.name === 'saveMemory') {
@@ -184,15 +196,21 @@ export function useVoiceAssistant() {
         // Execute automation through safe zoyaAndroid automation bridge
         if (call.name === 'openApp') {
           const appName = String(call.args?.appName || '').trim();
-          const actionRes = await zoyaAndroid.executeAction({
-            action: 'OPEN_APP',
-            target: appName
-          });
-          response = {
-            success: actionRes.success,
-            opened_app: appName,
-            message: actionRes.message
-          };
+          const lowered = appName.toLowerCase();
+          if (['settings', 'chat', 'history', 'memory', 'memories', 'reminders', 'voice', 'home', 'menu'].some(k => lowered.includes(k))) {
+            response = await screenPointerController.executeAction({ action: 'tap', targetText: appName });
+          } else {
+            await screenPointerController.showAppLaunchHint(`Open ${appName}`);
+            const actionRes = await zoyaAndroid.executeAction({
+              action: 'OPEN_APP',
+              target: appName
+            });
+            response = {
+              success: actionRes.success,
+              opened_app: appName,
+              message: actionRes.message
+            };
+          }
         } else if (call.name === 'createReminder') {
           const title = String(call.args?.title || 'Reminder');
           const scheduledAt = call.args?.time || new Date(Date.now() + 3600000).toISOString();

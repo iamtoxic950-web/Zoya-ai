@@ -2,7 +2,6 @@ import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   MessageSquare,
-  Image as ImageIcon,
   History,
   Brain,
   Bell,
@@ -28,7 +27,6 @@ const MENU_ITEMS: Array<{
 }> = [
   { id: 'home', label: 'Voice', icon: Radio },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
-  { id: 'images', label: 'Images', icon: ImageIcon },
   { id: 'history', label: 'History', icon: History },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'reminders', label: 'Reminders', icon: Bell },

@@ -23,6 +23,10 @@ const WS_KEEPALIVE_INTERVAL_MS = 25000;
 // ONE active playback node at any time, monotonic session/response IDs, and ONE startup greeting.
 let sharedOutputAudioCtx: AudioContext | null = null;
 let sharedOutputAnalyser: AnalyserNode | null = null;
+let sharedOutputInputNode: AudioNode | null = null;
+let sharedWarmShelfFilter: BiquadFilterNode | null = null;
+let sharedPresenceFilter: BiquadFilterNode | null = null;
+const MALE_JARVIS_VOICE_SET = new Set(['Umbriel', 'Iapetus', 'Orus', 'Charon', 'Puck']);
 const globalActiveSourceNodes: Set<AudioBufferSourceNode> = new Set();
 let activeBrowserUtterance: SpeechSynthesisUtterance | null = null;
 let globalActiveSessionId = 0;
@@ -278,6 +282,9 @@ export class GeminiLiveSession {
     if (sharedOutputAudioCtx !== sharedCtx || sharedOutputAudioCtx.state === 'closed') {
       sharedOutputAudioCtx = sharedCtx;
       sharedOutputAnalyser = null;
+      sharedOutputInputNode = null;
+      sharedWarmShelfFilter = null;
+      sharedPresenceFilter = null;
     }
     if (sharedOutputAudioCtx.state === 'suspended') {
       sharedOutputAudioCtx.resume().catch(() => {});
@@ -287,12 +294,46 @@ export class GeminiLiveSession {
         sharedOutputAnalyser = sharedOutputAudioCtx.createAnalyser();
         sharedOutputAnalyser.fftSize = 512;
         sharedOutputAnalyser.smoothingTimeConstant = 0.15;
+
+        // Clean studio mastering chain for velvety JARVIS baritone warmth + crisp RP presence (bypassed cleanly for female voices)
+        const highpass = sharedOutputAudioCtx.createBiquadFilter();
+        highpass.type = 'highpass';
+        highpass.frequency.value = 72;
+
+        const lowShelf = sharedOutputAudioCtx.createBiquadFilter();
+        lowShelf.type = 'lowshelf';
+        lowShelf.frequency.value = 185;
+        lowShelf.gain.value = 0;
+
+        const presence = sharedOutputAudioCtx.createBiquadFilter();
+        presence.type = 'peaking';
+        presence.frequency.value = 2750;
+        presence.Q.value = 0.9;
+        presence.gain.value = 0;
+
+        highpass.connect(lowShelf);
+        lowShelf.connect(presence);
+        presence.connect(sharedOutputAnalyser);
         sharedOutputAnalyser.connect(sharedOutputAudioCtx.destination);
+
+        sharedOutputInputNode = highpass;
+        sharedWarmShelfFilter = lowShelf;
+        sharedPresenceFilter = presence;
       } catch {
         sharedOutputAnalyser = null;
+        sharedOutputInputNode = null;
+        sharedWarmShelfFilter = null;
+        sharedPresenceFilter = null;
         return false;
       }
     }
+
+    const isMaleJarvis = MALE_JARVIS_VOICE_SET.has(settingsService.getSettings().voiceName);
+    if (sharedWarmShelfFilter && sharedPresenceFilter) {
+      sharedWarmShelfFilter.gain.value = 0;
+      sharedPresenceFilter.gain.value = isMaleJarvis ? 0.8 : 0;
+    }
+
     return Boolean(sharedOutputAudioCtx && sharedOutputAnalyser);
   }
 
@@ -1415,7 +1456,7 @@ export class GeminiLiveSession {
           const source = sharedOutputAudioCtx.createBufferSource();
           source.buffer = audioBuffer;
           source.playbackRate.value = 1.0;
-          source.connect(sharedOutputAnalyser);
+          source.connect(sharedOutputInputNode || sharedOutputAnalyser);
           globalActiveSourceNodes.add(source);
 
           const ctxTime = sharedOutputAudioCtx.currentTime;
@@ -1545,7 +1586,7 @@ export class GeminiLiveSession {
         const utterance = new SpeechSynthesisUtterance(text);
         activeBrowserUtterance = utterance;
         const selectedVoice = settingsService.getSettings().voiceName;
-        const isMaleSelected = selectedVoice === 'Orus' || selectedVoice === 'Charon' || selectedVoice === 'Puck';
+        const isMaleSelected = MALE_JARVIS_VOICE_SET.has(selectedVoice);
         utterance.rate = isMaleSelected ? 0.94 : 0.98;
         utterance.pitch = isMaleSelected ? 0.90 : 1.0;
 

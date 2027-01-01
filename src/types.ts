@@ -24,7 +24,6 @@ export type ZoyaPersonalityMode =
 export type NavigationTab =
   | 'home'
   | 'chat'
-  | 'images'
   | 'history'
   | 'memory'
   | 'reminders'
@@ -61,7 +60,7 @@ export interface ReminderItem {
 }
 
 export interface UserSettings {
-  voiceName: 'Orus' | 'Charon' | 'Puck' | 'Sulafat' | 'Aoede' | 'Kore' | 'Zephyr';
+  voiceName: 'Umbriel' | 'Iapetus' | 'Orus' | 'Charon' | 'Puck' | 'Sulafat' | 'Aoede' | 'Kore' | 'Zephyr';
   autoSpeakChat: boolean;
   personalityMode: ZoyaPersonalityMode;
   responseStyle: 'concise' | 'balanced' | 'detailed';

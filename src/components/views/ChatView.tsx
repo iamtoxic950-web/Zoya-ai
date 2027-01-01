@@ -16,6 +16,8 @@ import { settingsService } from '../../services/SettingsService';
 import { memoryService } from '../../services/MemoryService';
 import { getLocalDeviceId } from '../../services/LocalDeviceStorage';
 import { getApiEndpoint } from '../../config/api';
+import { screenPointerController } from '../../services/ScreenPointerController';
+import { zoyaAndroid } from '../../services/ZoyaAndroidService';
 
 interface ChatViewProps {
   onBackToVoice: () => void;
@@ -134,7 +136,23 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
 
       setConversation(updated);
 
-      // 4. If autoSpeakChat is enabled and audio returned, play it
+      // 4. Execute any screen pointer / device tool calls returned by the assistant
+      if (Array.isArray(data.toolCalls)) {
+        for (const tc of data.toolCalls) {
+          if (tc?.name === 'performScreenAction') {
+            await screenPointerController.executeAction(tc.args || {});
+          } else if (tc?.name === 'openApp' && tc.args?.appName) {
+            const appName = String(tc.args.appName);
+            await screenPointerController.showAppLaunchHint(`Open ${appName}`);
+            await zoyaAndroid.executeAction({ action: 'OPEN_APP', target: appName });
+          } else if (tc?.name === 'openWebsite' && tc.args?.url) {
+            await screenPointerController.showAppLaunchHint('Open Link');
+            window.open(tc.args.url, '_blank');
+          }
+        }
+      }
+
+      // 5. If autoSpeakChat is enabled and audio returned, play it
       if (settings.autoSpeakChat && data.audio) {
         playBase64Audio(data.audio, updated.messages[updated.messages.length - 1].id);
       }
