@@ -8,6 +8,7 @@ import { ZoyaNativeBridge, isNativeAndroid } from '../services/ZoyaNativeBridge'
 import { zoyaAndroid } from '../services/ZoyaAndroidService';
 import { routeCommandIntent } from '../services/CommandRouter';
 import { screenPointerController } from '../services/ScreenPointerController';
+import { taskPlannerService } from '../services/TaskPlannerService';
 
 export interface HudMessage {
   id: string;
@@ -67,13 +68,45 @@ export function useVoiceAssistant() {
   const connectionOpIdRef = useRef<number>(0);
   const lastToggleTimestampRef = useRef<number>(0);
 
+  const syncNativeHudState = useCallback((
+    stateName: 'listening' | 'thinking' | 'executing' | 'speaking' | 'done' | 'failed' | 'ready',
+    statusText?: string,
+    subtitle?: string,
+    body?: string,
+    progress = -1
+  ) => {
+    if (!isNativeAndroid()) return;
+    ZoyaNativeBridge.updateHUDState({
+      listening: stateName === 'listening',
+      speaking: stateName === 'speaking',
+      processing: stateName === 'thinking' || stateName === 'executing',
+      stateName,
+      statusText,
+      subtitle,
+      body,
+      progress,
+    }).catch(() => {});
+  }, []);
+
   const updateAuthoritativeState = useCallback((nextState: AssistantState) => {
     if (!isMountedRef.current) return;
     if (stateRef.current === nextState) return;
     stateRef.current = nextState;
     setState(nextState);
     playStateChangeSound(nextState);
-  }, []);
+
+    if (nextState === 'LISTENING') {
+      syncNativeHudState('listening', 'Listening', 'Speak in English or Hinglish', 'Listening for your voice...');
+    } else if (nextState === 'THINKING') {
+      syncNativeHudState('thinking', 'Thinking', 'Reasoning...', 'Analyzing your request...');
+    } else if (nextState === 'SPEAKING') {
+      syncNativeHudState('speaking', 'Speaking', 'NEC voice active', 'Speaking response...', 100);
+    } else if (nextState === 'ERROR') {
+      syncNativeHudState('failed', 'Failed', 'Connection interrupted', 'Open NEC or retry connection.', 0);
+    } else if (nextState === 'DISCONNECTED' || nextState === 'IDLE') {
+      syncNativeHudState('ready', 'Ready', 'Neural Executive Core', 'Ready for commands.', 0);
+    }
+  }, [syncNativeHudState]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -147,12 +180,18 @@ export function useVoiceAssistant() {
       if (isMountedRef.current && sessionRef.current === activeSession && activeSession.isCurrentSession()) {
         addHudMessage("SYSTEM ACTION", seq.input, 2000);
       }
+      syncNativeHudState('executing', 'Executing', seq.intent, seq.input, -1);
 
       let response: any;
       if (call.name === 'performScreenAction') {
-        response = await screenPointerController.executeAction(call.args || {});
-        if (!response.success) {
-          response = { ...response, error: response.message || 'Screen action failed' };
+        const res = await screenPointerController.executeAction(call.args || {});
+        if (!res.success) {
+          response = {
+            ...res,
+            error: res.message || 'Screen action failed'
+          };
+        } else {
+          response = res;
         }
       } else if (call.name === 'openWebsite') {
         const rawUrl = String(call.args?.url || '').trim();
@@ -208,7 +247,9 @@ export function useVoiceAssistant() {
         }
       } else if ([
         'openApp', 'createReminder', 'showOverlay',
-        'hideOverlay', 'readScreenText', 'performAccessibilityAction',
+        'hideOverlay', 'readScreenText', 'readScreenSnapshot', 'takeScreenshot',
+        'performAccessibilityAction', 'setAlarm', 'openCamera',
+        'youtubeSearch', 'openWhatsAppChat', 'openSettingsScreen', 'openNotifications',
         'getDeviceInfo', 'getBatteryStatus',
         'getNetworkStatus', 'readClipboard', 'writeClipboard'
       ].includes(call.name)) {
@@ -317,13 +358,23 @@ export function useVoiceAssistant() {
       scheduleSafeTimeout(() => {
         if (sessionRef.current !== activeSession || !activeSession.isCurrentSession()) return;
         const isSuccess = response?.success === true && !response?.error;
-        addHudMessage(isSuccess ? "SUCCESS" : "FAILED", isSuccess ? (
+        const needsConfirm = Boolean(response?.requiresConfirmation);
+        const titleLabel = needsConfirm ? "CONFIRM REQUIRED" : isSuccess ? "SUCCESS" : "FAILED";
+        const bodyText = response?.error || response?.message || seq.success;
+        addHudMessage(titleLabel, isSuccess ? (
           <div className="flex flex-col items-center gap-0.5">
              <span>{response?.message || seq.success}</span>
              <span className="text-white">✓</span>
           </div>
-        ) : (response?.error || response?.message || 'Action failed'), 2500);
-      }, 500);
+        ) : bodyText, needsConfirm ? 4500 : 2500);
+        syncNativeHudState(
+          isSuccess ? 'done' : 'failed',
+          needsConfirm ? 'Confirm Action' : isSuccess ? 'Done' : 'Failed',
+          needsConfirm ? 'Waiting for your confirmation' : isSuccess ? seq.intent : 'Action could not complete',
+          String(bodyText),
+          isSuccess ? 100 : 0
+        );
+      }, 400);
 
       return {
         id: call.id,
@@ -335,7 +386,7 @@ export function useVoiceAssistant() {
     if (isMountedRef.current && sessionRef.current === activeSession && activeSession.isCurrentSession()) {
       activeSession.sendToolResponse(functionResponses);
     }
-  }, [addHudMessage, scheduleSafeTimeout]);
+  }, [addHudMessage, scheduleSafeTimeout, syncNativeHudState]);
 
   const requestMicAccess = useCallback(async () => {
     const activeSession = sessionRef.current;
@@ -509,6 +560,7 @@ export function useVoiceAssistant() {
         }
       }
     } else {
+      taskPlannerService.cancelActiveTask();
       connectionOpIdRef.current += 1;
       isConnectingRef.current = false;
       playDeactivationSound();

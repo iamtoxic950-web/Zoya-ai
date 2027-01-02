@@ -6,6 +6,27 @@ export interface NativeHUDState {
   processing: boolean;
   statusText?: string;
   transcript?: string;
+  stateName?: 'listening' | 'thinking' | 'executing' | 'speaking' | 'done' | 'failed' | 'ready';
+  subtitle?: string;
+  body?: string;
+  progress?: number;
+}
+
+export interface NotificationPermissionStatus {
+  granted: boolean;
+  required: boolean;
+  sdkInt?: number;
+}
+
+export interface ServiceStatuses {
+  accessibilityEnabled: boolean;
+  overlayGranted: boolean;
+  foregroundRunning: boolean;
+  micGranted: boolean;
+  notificationsGranted: boolean;
+  hudShowing: boolean;
+  sdkInt: number;
+  lastServiceError?: string;
 }
 
 export interface MacroDroidPayload {
@@ -59,9 +80,14 @@ export interface ZoyaNativeBridgePlugin {
   hideHUD(): Promise<{ success: boolean }>;
   updateHUDState(state: NativeHUDState): Promise<{ success: boolean }>;
 
+  // Android Permissions & Unified Service Health
+  checkNotificationPermission(): Promise<NotificationPermissionStatus>;
+  requestNotificationPermission(): Promise<NotificationPermissionStatus>;
+  getServiceStatuses(): Promise<ServiceStatuses>;
+
   // Android Foreground Service for Audio Continuity
-  startForegroundService(): Promise<{ success: boolean }>;
-  stopForegroundService(): Promise<{ success: boolean }>;
+  startForegroundService(): Promise<{ success: boolean; running?: boolean; message?: string }>;
+  stopForegroundService(): Promise<{ success: boolean; running?: boolean; message?: string }>;
   isForegroundServiceRunning(): Promise<{ running: boolean }>;
 
   // MacroDroid Direct Pairing & Automation Bridge
@@ -116,11 +142,29 @@ const ZoyaNativeBridge = registerPlugin<ZoyaNativeBridgePlugin>('ZoyaAndroidBrid
     async updateHUDState() {
       return { success: true };
     },
+    async checkNotificationPermission() {
+      return { granted: true, required: false };
+    },
+    async requestNotificationPermission() {
+      return { granted: true, required: false };
+    },
+    async getServiceStatuses() {
+      return {
+        accessibilityEnabled: false,
+        overlayGranted: false,
+        foregroundRunning: false,
+        micGranted: false,
+        notificationsGranted: true,
+        hudShowing: false,
+        sdkInt: 0,
+        lastServiceError: ''
+      };
+    },
     async startForegroundService() {
-      return { success: false };
+      return { success: false, running: false, message: 'Available inside the Android APK.' };
     },
     async stopForegroundService() {
-      return { success: false };
+      return { success: false, running: false };
     },
     async isForegroundServiceRunning() {
       return { running: false };

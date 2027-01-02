@@ -5,105 +5,218 @@
     android:layout_height="wrap_content"
     android:orientation="vertical"
     android:gravity="center_horizontal"
-    android:padding="4dp">
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp"
+    android:paddingTop="4dp"
+    android:paddingBottom="8dp"
+    android:animateLayoutChanges="true">
 
-    <!-- Compact Floating Dynamic Notch / Pill -->
+    <!-- Compact Pure-Black Borderless Dynamic Island Pill -->
     <LinearLayout
         android:id="@+id/zoyaPillContainer"
         android:layout_width="wrap_content"
-        android:layout_height="36dp"
+        android:layout_height="38dp"
+        android:minWidth="136dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
         android:background="@drawable/hud_notch_background"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
+        android:elevation="12dp"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
         android:clickable="true"
         android:focusable="true">
 
-        <!-- Glowing holographic AI orb dot -->
+        <!-- NEC Ringed Planet Mark -->
+        <ImageView
+            android:id="@+id/zoyaPlanetMark"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:src="@mipmap/ic_launcher_round"
+            android:contentDescription="NEC"
+            android:scaleType="centerCrop" />
+
+        <!-- Subtle white live dot -->
         <View
             android:id="@+id/zoyaOrbIndicator"
-            android:layout_width="10dp"
-            android:layout_height="10dp"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:layout_marginStart="8dp"
             android:background="@drawable/hud_orb_cyan" />
 
-        <!-- Status / Transcription / Assistant Pill Text -->
+        <!-- Compact Status Label -->
         <TextView
             android:id="@+id/zoyaPillText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_marginEnd="6dp"
-            android:text="NEC"
-            android:textColor="#00E5FF"
-            android:textSize="11sp"
+            android:layout_marginStart="7dp"
+            android:layout_marginEnd="8dp"
+            android:text="Ready"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp"
             android:textStyle="bold"
-            android:fontFamily="monospace"
             android:singleLine="true"
             android:ellipsize="end"
-            android:maxWidth="220dp" />
+            android:maxWidth="170dp" />
 
-        <!-- Micro close / minimize button -->
+        <!-- Time / Status right chip -->
+        <TextView
+            android:id="@+id/zoyaPillMeta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:text=""
+            android:textColor="#FFA1A1AA"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <!-- Minimal close button -->
         <TextView
             android:id="@+id/zoyaCloseBtn"
-            android:layout_width="20dp"
-            android:layout_height="20dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:gravity="center"
             android:text="✕"
-            android:textColor="#80D8FF"
-            android:textSize="10sp"
+            android:textColor="#FF9CA3AF"
+            android:textSize="11sp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:clickable="true"
             android:focusable="true" />
     </LinearLayout>
 
-    <!-- Expanded Compact Card (Visible on tap) -->
+    <!-- Expanded Pure-Black Rounded Dynamic Island Card -->
     <LinearLayout
         android:id="@+id/zoyaExpandedPanel"
-        android:layout_width="280dp"
+        android:layout_width="320dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="8dp"
         android:orientation="vertical"
         android:background="@drawable/hud_card_background"
-        android:padding="12dp"
+        android:elevation="16dp"
+        android:padding="16dp"
         android:visibility="gone">
 
-        <TextView
-            android:id="@+id/zoyaExpandedTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="NEURAL CORE ACTIVE"
-            android:textColor="#64FFDA"
-            android:textSize="10sp"
-            android:fontFamily="monospace"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/zoyaExpandedBody"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Listening for voice commands. Tap anywhere to open full console."
-            android:textColor="#E0F7FA"
-            android:textSize="12sp" />
-
+        <!-- Header Row: Planet mark + Title/Subtitle + Time/Status -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
             android:orientation="horizontal"
-            android:gravity="end">
+            android:gravity="center_vertical">
+
+            <ImageView
+                android:id="@+id/zoyaExpandedIcon"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:src="@mipmap/ic_launcher_round"
+                android:contentDescription="NEC"
+                android:scaleType="centerCrop" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="8dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/zoyaExpandedTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="NEC"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/zoyaExpandedSubtitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:text="Neural Executive Core"
+                    android:textColor="#FFA1A1AA"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/zoyaExpandedMeta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Ready"
+                android:textColor="#FFD4D4D8"
+                android:textSize="11sp"
+                android:gravity="end" />
+        </LinearLayout>
+
+        <!-- Full Wrapped & Scrollable Message / Real Task Steps Area -->
+        <ScrollView
+            android:id="@+id/zoyaExpandedScroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:overScrollMode="ifContentScrolls"
+            android:fadeScrollbars="true"
+            android:scrollbars="vertical">
+
+            <TextView
+                android:id="@+id/zoyaExpandedBody"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Tap NEC to activate voice or send a command."
+                android:textColor="#FFE4E4E7"
+                android:textSize="13sp"
+                android:lineSpacingExtra="2dp"
+                android:maxLines="12"
+                android:scrollHorizontally="false" />
+        </ScrollView>
+
+        <!-- Thin Monochrome White/Silver Progress Bar -->
+        <ProgressBar
+            android:id="@+id/zoyaProgressBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="14dp"
+            android:max="100"
+            android:progress="0"
+            android:indeterminate="false"
+            android:progressDrawable="@drawable/hud_progress_bar"
+            android:indeterminateTint="#FFE5E5EA" />
+
+        <!-- Bottom Action Row -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal"
+            android:gravity="end|center_vertical">
+
+            <Button
+                android:id="@+id/zoyaCollapseBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:minWidth="0dp"
+                android:layout_marginEnd="8dp"
+                android:text="Hide"
+                android:textAllCaps="false"
+                android:textSize="12sp"
+                android:textColor="#FFE4E4E7"
+                android:background="@drawable/hud_button_secondary"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp" />
 
             <Button
                 android:id="@+id/zoyaOpenAppBtn"
                 android:layout_width="wrap_content"
-                android:layout_height="28dp"
+                android:layout_height="32dp"
+                android:minWidth="0dp"
                 android:text="Open NEC"
-                android:textSize="10sp"
-                android:textColor="#00040B"
+                android:textAllCaps="false"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:textColor="#FF000000"
                 android:background="@drawable/hud_button_cyan"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp" />
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp" />
         </LinearLayout>
     </LinearLayout>
 

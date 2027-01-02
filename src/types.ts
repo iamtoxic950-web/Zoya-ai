@@ -29,12 +29,24 @@ export type NavigationTab =
   | 'reminders'
   | 'settings';
 
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: 'image' | 'pdf' | 'text';
+  dataBase64?: string;
+  textContent?: string;
+  previewDataUrl?: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'zoya';
   text: string;
   timestamp: number;
   audioBase64?: string;
+  attachments?: ChatAttachment[];
 }
 
 export interface Conversation {

@@ -620,6 +620,14 @@ Adapt subtly while staying grounded like JARVIS:
   - "go back" / "back jao" -> \`performScreenAction({ action: 'back' })\`
   - "go home" / "home screen par jao" -> \`performScreenAction({ action: 'home' })\`
   - "open YouTube" / "launch WhatsApp" -> \`openApp({ appName: 'YouTube' })\`
+  - "what is on my screen" / "screen par kya hai" -> \`readScreenText({})\` (reads current app, visible texts, buttons, fields; password fields are strictly excluded by native code)
+  - "set alarm for 7 am" / "subah 7 baje ka alarm lagao" -> \`setAlarm({ hour: 7, minute: 0, label: 'Morning Alarm' })\`
+  - "open camera" / "video camera kholo" -> \`openCamera({ mode: 'photo' | 'video' })\`
+  - "search YouTube for lo-fi music" -> \`youtubeSearch({ query: 'lo-fi music' })\`
+  - "open WhatsApp chat with message" -> \`openWhatsAppChat({ phone, message })\` (drafts only, NEVER auto-sends)
+  - "open WiFi settings" / "bluetooth settings kholo" -> \`openSettingsScreen({ section: 'wifi' | 'bluetooth' | 'display' | 'sound' | 'battery' | 'apps' | 'accessibility' | 'overlay' | 'notifications' | 'storage' | 'location' | 'system' })\`
+  - "take a screenshot" -> \`takeScreenshot({})\`
+- Safety confirmation rule: NEVER send a message, make a payment, place an order, or delete/reset data without asking the user first and receiving an explicit "yes / haan / bhej do / confirm". Only set \`confirmed: true\` on \`performScreenAction\` after the user explicitly confirms in the latest turn. If a tool returns \`CONFIRMATION_REQUIRED:\`, ask the user clearly before retrying.
 - Note: Image generation has been permanently removed from NEC; if asked to generate images, politely state that NEC focuses on voice intelligence, memory, and hands-free device control.
 
 # Startup Protocol
@@ -753,9 +761,101 @@ const ZOYA_TOOLS = [
             submit: {
               type: Type.BOOLEAN,
               description: 'Whether to submit or press Enter right after typing.'
+            },
+            confirmed: {
+              type: Type.BOOLEAN,
+              description: 'Set to true ONLY after the user explicitly confirmed a sensitive action (like Send, Pay, Delete, or Reset).'
             }
           },
           required: ['action']
+        }
+      },
+      {
+        name: 'readScreenText',
+        description: 'Reads the current Android screen safely via Accessibility Service, returning the active app, visible texts, clickable buttons, and editable fields with bounds. Password fields are never included.',
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            includeSnapshot: {
+              type: Type.BOOLEAN,
+              description: 'Whether to return structured buttons/fields metadata in addition to text.'
+            }
+          }
+        }
+      },
+      {
+        name: 'takeScreenshot',
+        description: 'Captures a private screenshot on Android 11+ using Accessibility Service (fails gracefully on protected FLAG_SECURE apps).',
+        parameters: {
+          type: Type.OBJECT,
+          properties: {}
+        }
+      },
+      {
+        name: 'setAlarm',
+        description: 'Opens the Android Clock app to set an alarm for a specific hour and minute (24-hour format).',
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            hour: { type: Type.NUMBER, description: 'Hour in 24-hour format (0-23).' },
+            minute: { type: Type.NUMBER, description: 'Minute (0-59).' },
+            label: { type: Type.STRING, description: 'Optional alarm label.' }
+          },
+          required: ['hour', 'minute']
+        }
+      },
+      {
+        name: 'openCamera',
+        description: 'Opens the device camera app in photo or video mode.',
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            mode: { type: Type.STRING, description: '"photo" or "video".' }
+          }
+        }
+      },
+      {
+        name: 'youtubeSearch',
+        description: 'Searches YouTube for a query on the device.',
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            query: { type: Type.STRING, description: 'Search query text.' }
+          },
+          required: ['query']
+        }
+      },
+      {
+        name: 'openWhatsAppChat',
+        description: 'Opens a WhatsApp chat composer with an optional phone number and pre-filled draft message. Never auto-sends.',
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            phone: { type: Type.STRING, description: 'Optional phone number with country code (digits).' },
+            message: { type: Type.STRING, description: 'Optional draft message text to pre-fill.' }
+          }
+        }
+      },
+      {
+        name: 'openSettingsScreen',
+        description: 'Opens a specific Android Settings page.',
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            section: {
+              type: Type.STRING,
+              description: 'One of: wifi, bluetooth, display, sound, battery, apps, accessibility, overlay, notifications, date, storage, location, system.'
+            }
+          },
+          required: ['section']
+        }
+      },
+      {
+        name: 'openNotifications',
+        description: 'Pulls down the Android notification shade via Accessibility Service.',
+        parameters: {
+          type: Type.OBJECT,
+          properties: {}
         }
       }
     ]
@@ -784,20 +884,154 @@ function getAIClient(): GoogleGenAI | null {
 }
 
 // Audio TTS and Live API require v1beta (SDK 3.0+ defaults to v1).
-// Leaving retryOptions omitted makes generateContent use direct fetch() with full JSON errors instead of opaque retry wrappers.
+// Module-scope singleton reused across WebSocket connections (per Live API guidelines).
+let cachedLiveAiClient: GoogleGenAI | null = null;
+let cachedLiveAiKey: string | null = null;
+
 function getAudioAIClient(): GoogleGenAI | null {
   const apiKey = resolveGeminiApiKey();
   if (!apiKey) return null;
-  return new GoogleGenAI({
+  if (cachedLiveAiClient && cachedLiveAiKey === apiKey) {
+    return cachedLiveAiClient;
+  }
+  cachedLiveAiKey = apiKey;
+  cachedLiveAiClient = new GoogleGenAI({
     apiKey,
     apiVersion: 'v1beta',
     httpOptions: {
-      timeout: 8500,
+      timeout: 12000,
       headers: {
         'User-Agent': 'aistudio-build',
       },
     },
   });
+  return cachedLiveAiClient;
+}
+
+// ============================================================================
+// PHASE 1 SECURITY: Option B Rate Limiting & Input Validation
+// Keeps both Firebase login AND no-login local-first mode working while protecting quota.
+// ============================================================================
+const RATE_WINDOW_MINUTE_MS = 60 * 1000;
+const RATE_WINDOW_DAY_MS = 24 * 60 * 60 * 1000;
+const CHAT_LIMIT_PER_MIN = 25;
+const CHAT_LIMIT_PER_DAY = 300;
+const WS_MAX_CONCURRENT_PER_IP = 4;
+const WS_TURNS_PER_MIN = 35;
+
+const chatMinuteBuckets = new Map<string, number[]>();
+const chatDayBuckets = new Map<string, number[]>();
+const wsConnectionsPerIp = new Map<string, number>();
+
+function getClientIp(req: http.IncomingMessage | express.Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0]!.trim();
+  }
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function consumeSlidingWindow(
+  map: Map<string, number[]>,
+  key: string,
+  windowMs: number,
+  maxCount: number
+): boolean {
+  const now = Date.now();
+  const prev = map.get(key) || [];
+  const valid = prev.filter((ts) => now - ts < windowMs);
+  if (valid.length >= maxCount) {
+    map.set(key, valid);
+    return false;
+  }
+  valid.push(now);
+  map.set(key, valid);
+  if (map.size > 5000) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey) map.delete(oldestKey);
+  }
+  return true;
+}
+
+function checkChatRateLimit(key: string): { ok: boolean; error?: string } {
+  if (!consumeSlidingWindow(chatMinuteBuckets, key, RATE_WINDOW_MINUTE_MS, CHAT_LIMIT_PER_MIN)) {
+    return { ok: false, error: 'Too many requests in a minute. Please wait a few seconds and try again.' };
+  }
+  if (!consumeSlidingWindow(chatDayBuckets, key, RATE_WINDOW_DAY_MS, CHAT_LIMIT_PER_DAY)) {
+    return { ok: false, error: 'Daily request limit reached for this device. Please try again tomorrow.' };
+  }
+  return { ok: true };
+}
+
+const ALLOWED_BINARY_ATTACHMENT_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'application/pdf'
+]);
+const ALLOWED_TEXT_ATTACHMENT_MIMES = new Set([
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'application/json',
+  'text/javascript',
+  'application/javascript',
+  'text/typescript',
+  'text/html',
+  'text/css',
+  'text/x-python'
+]);
+const MAX_ATTACHMENTS_PER_MSG = 3;
+const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024; // 4 MB
+const MAX_TEXT_ATTACHMENT_CHARS = 40000;
+
+interface ValidatedAttachmentPart {
+  kind: 'binary' | 'text';
+  name: string;
+  mimeType: string;
+  dataBase64?: string;
+  textContent?: string;
+}
+
+function validateChatAttachments(raw: unknown): { ok: true; items: ValidatedAttachmentPart[] } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, items: [] };
+  if (!Array.isArray(raw)) return { ok: false, error: 'Attachments must be an array.' };
+  if (raw.length > MAX_ATTACHMENTS_PER_MSG) {
+    return { ok: false, error: `Maximum ${MAX_ATTACHMENTS_PER_MSG} attachments allowed per message.` };
+  }
+  const items: ValidatedAttachmentPart[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') {
+      return { ok: false, error: 'Invalid attachment entry.' };
+    }
+    const name = String((entry as any).name || 'attachment').replace(/[\r\n]/g, ' ').slice(0, 120);
+    const mimeType = String((entry as any).mimeType || '').trim().toLowerCase();
+    const kind = String((entry as any).kind || '').trim().toLowerCase();
+    const isAllowedTextMime = !mimeType || mimeType.startsWith('text/') || ALLOWED_TEXT_ATTACHMENT_MIMES.has(mimeType);
+    if (kind === 'image' || kind === 'pdf' || ALLOWED_BINARY_ATTACHMENT_MIMES.has(mimeType)) {
+      if (!ALLOWED_BINARY_ATTACHMENT_MIMES.has(mimeType)) {
+        return { ok: false, error: `Unsupported file type for "${name}": ${mimeType || 'unknown'}` };
+      }
+      const dataBase64 = String((entry as any).dataBase64 || '').trim();
+      if (!dataBase64) {
+        return { ok: false, error: `Attachment "${name}" is empty.` };
+      }
+      const estimatedBytes = Math.floor((dataBase64.length * 3) / 4);
+      if (estimatedBytes > MAX_ATTACHMENT_BYTES) {
+        return { ok: false, error: `Attachment "${name}" exceeds the 4 MB limit.` };
+      }
+      items.push({ kind: 'binary', name, mimeType, dataBase64 });
+    } else if (isAllowedTextMime && (kind === 'text' || mimeType.startsWith('text/') || ALLOWED_TEXT_ATTACHMENT_MIMES.has(mimeType))) {
+      const textContent = String((entry as any).textContent || '').slice(0, MAX_TEXT_ATTACHMENT_CHARS);
+      if (!textContent.trim()) {
+        return { ok: false, error: `Text attachment "${name}" is empty.` };
+      }
+      items.push({ kind: 'text', name, mimeType: mimeType || 'text/plain', textContent });
+    } else {
+      return { ok: false, error: `Unsupported attachment "${name}". Use PNG, JPG, WebP, PDF, or text/code files.` };
+    }
+  }
+  return { ok: true, items };
 }
 
 // Subtle JARVIS studio mastering: nimble baritone body, crisp RP articulation air, and tight 9ms/19ms HUD sheen
@@ -1252,7 +1486,7 @@ async function startServer() {
     }
     next();
   });
-  app.use(express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '18mb' }));
   const server = http.createServer(app);
 
   // Pre-warm startup TTS audio in background if not already cached on disk
@@ -1453,11 +1687,33 @@ async function startServer() {
     }
   });
 
-  // Fast REST Chat Endpoint (Supports no-login local-first device mode & optional auth)
+  // Fast REST Chat Endpoint (Option B: supports logged-in & no-login local-first mode with rate limiting + Phase 8 attachments)
   app.post('/api/chat', optionalFirebaseToken, async (req: AuthenticatedRequest, res) => {
     try {
       const uid = req.uid || null;
-      const { text, memories, includeAudio, personalityMode, voiceName, conversationHistory: clientHistory } = req.body;
+      const clientIp = getClientIp(req);
+      const rawDeviceId = String(req.headers['x-zoya-device-id'] || '').trim().slice(0, 80);
+      const rateKey = uid ? `uid:${uid}` : `anon:${clientIp}:${rawDeviceId || 'nodev'}`;
+      const rateCheck = checkChatRateLimit(rateKey);
+      if (!rateCheck.ok) {
+        return res.status(429).json({
+          error: rateCheck.error,
+          rateLimited: true
+        });
+      }
+
+      const { text, memories, includeAudio, personalityMode, voiceName, conversationHistory: clientHistory, attachments: rawAttachments } = req.body || {};
+      const safeText = typeof text === 'string' ? text.trim().slice(0, 8000) : '';
+      const attachmentCheck = validateChatAttachments(rawAttachments);
+      if ('error' in attachmentCheck) {
+        return res.status(400).json({ error: attachmentCheck.error });
+      }
+      const validatedAttachments = attachmentCheck.items;
+
+      if (!safeText && validatedAttachments.length === 0) {
+        return res.status(400).json({ error: 'Please provide a message or attachment.' });
+      }
+
       const ai = getAIClient();
       if (!ai) {
         return res.status(200).json({
@@ -1479,8 +1735,8 @@ async function startServer() {
           }
           userMems = await getUserMemories(uid);
         }
-        if (text) {
-          await autoExtractMemoryForUser(uid, text);
+        if (safeText) {
+          await autoExtractMemoryForUser(uid, safeText);
           userMems = await getUserMemories(uid);
         }
       } else if (memories && Array.isArray(memories)) {
@@ -1500,7 +1756,26 @@ async function startServer() {
         getPersonalityInstruction(personalityMode) +
         getMemoryContextPromptForUser(userMems);
 
-      let contents: any = text || 'Hey';
+      const userParts: any[] = [];
+      const promptText = safeText || 'Please inspect the attached file(s) and summarize or answer clearly.';
+      userParts.push({ text: promptText });
+
+      for (const att of validatedAttachments) {
+        if (att.kind === 'binary' && att.dataBase64) {
+          userParts.push({
+            inlineData: {
+              mimeType: att.mimeType,
+              data: att.dataBase64
+            }
+          });
+        } else if (att.kind === 'text' && att.textContent) {
+          userParts.push({
+            text: `\n--- Attached file: ${att.name} (${att.mimeType}) ---\n${att.textContent}\n--- End of ${att.name} ---`
+          });
+        }
+      }
+
+      let contents: any = userParts.length === 1 ? promptText : [{ role: 'user', parts: userParts }];
       if (Array.isArray(clientHistory) && clientHistory.length > 0) {
         const sanitizedHistory = clientHistory
           .filter(
@@ -1518,7 +1793,7 @@ async function startServer() {
         if (sanitizedHistory.length > 0) {
           contents = [
             ...sanitizedHistory,
-            { role: 'user', parts: [{ text: text || 'Hey' }] }
+            { role: 'user', parts: userParts }
           ];
         }
       }
@@ -1579,11 +1854,23 @@ async function startServer() {
     }
   });
 
-  wss.on('connection', (clientWs: WebSocket) => {
+  wss.on('connection', (clientWs: WebSocket, req: http.IncomingMessage) => {
+    const clientIp = getClientIp(req);
+    const activeCount = wsConnectionsPerIp.get(clientIp) || 0;
+    if (activeCount >= WS_MAX_CONCURRENT_PER_IP) {
+      console.warn('[WebSocket] Rejected excess concurrent connection from IP:', clientIp);
+      try {
+        clientWs.send(JSON.stringify({ type: 'ERROR', error: 'Too many active voice connections. Close other tabs and retry.' }));
+        clientWs.close(4429, 'Too many concurrent connections');
+      } catch {}
+      return;
+    }
+    wsConnectionsPerIp.set(clientIp, activeCount + 1);
     console.log('[WebSocket] Client connected to /live');
     
     let authenticatedUid: string | null = null;
     let userMemoriesCache: Array<{ id: string; content: string }> = [];
+    const wsTurnTimestamps: number[] = [];
 
     if (clientWs.readyState === WebSocket.OPEN) {
       clientWs.send(JSON.stringify({ 
@@ -1603,6 +1890,192 @@ async function startServer() {
     let lastUserPromptTime = 0;
     const sentVoiceTurnIds = new Set<number>();
     const ai = getAIClient();
+
+    // Persistent Gemini Live API session state (Phase 4 real-time bidirectional voice)
+    let liveSession: any = null;
+    let isOpeningLiveSession = false;
+    let liveSessionVoice = DEFAULT_TTS_VOICE;
+    let liveTurnCounter = 0;
+
+    const closeLiveSession = () => {
+      const s = liveSession;
+      liveSession = null;
+      isOpeningLiveSession = false;
+      if (s) {
+        try {
+          s.close();
+        } catch {}
+      }
+    };
+
+    const startLiveStreamSession = async (requestedVoice?: string, requestedMode?: string) => {
+      if (isConnectionClosed || clientWs.readyState !== WebSocket.OPEN) return;
+      const liveAi = getAudioAIClient();
+      if (!liveAi) {
+        clientWs.send(JSON.stringify({
+          type: 'LIVE_STREAM_UNAVAILABLE',
+          reason: 'GEMINI_API_KEY is not configured on the server.'
+        }));
+        return;
+      }
+
+      if (typeof requestedVoice === 'string') {
+        userVoiceName = resolveTtsVoice(requestedVoice);
+      }
+      if (typeof requestedMode === 'string') {
+        userPersonalityMode = requestedMode;
+      }
+      const mappedVoice = userVoiceName === 'Sulafat' ? 'Aoede' : userVoiceName;
+
+      if (liveSession && liveSessionVoice === mappedVoice) {
+        clientWs.send(JSON.stringify({
+          type: 'LIVE_STREAM_READY',
+          model: 'gemini-4-live',
+          voice: mappedVoice
+        }));
+        return;
+      }
+
+      if (isOpeningLiveSession) return;
+      closeLiveSession();
+      isOpeningLiveSession = true;
+
+      try {
+        const isMaleVoice = MALE_JARVIS_VOICES.has(mappedVoice);
+        const userMemories = authenticatedUid
+          ? (userMemoriesCache.length > 0 ? userMemoriesCache : await getUserMemories(authenticatedUid))
+          : userMemoriesCache;
+        const fullSystemText =
+          BASE_ZOYA_SYSTEM_INSTRUCTION +
+          getPersonalityInstruction(userPersonalityMode) +
+          getMemoryContextPromptForUser(userMemories);
+
+        const session = await liveAi.live.connect({
+          model: 'gemini-4-live',
+          config: {
+            responseModalities: [Modality.AUDIO],
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            tools: ZOYA_TOOLS,
+            speechConfig: {
+              languageCode: isMaleVoice ? 'en-GB' : 'en-US',
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: mappedVoice } },
+            } as any,
+            systemInstruction: {
+              parts: [{ text: fullSystemText }],
+            },
+          },
+          callbacks: {
+            onmessage: (message: any) => {
+              if (isConnectionClosed || clientWs.readyState !== WebSocket.OPEN) return;
+              const content = message?.serverContent;
+              if (content?.inputTranscription?.text) {
+                clientWs.send(JSON.stringify({
+                  type: 'LIVE_USER_TRANSCRIPT',
+                  text: content.inputTranscription.text
+                }));
+              }
+              if (content?.outputTranscription?.text) {
+                lastSpokenModelReply = String(content.outputTranscription.text).trim();
+                clientWs.send(JSON.stringify({
+                  type: 'LIVE_MODEL_TRANSCRIPT',
+                  text: content.outputTranscription.text
+                }));
+              }
+              if (content?.interrupted) {
+                liveTurnCounter += 1;
+                clientWs.send(JSON.stringify({
+                  type: 'LIVE_INTERRUPTED',
+                  liveTurnId: liveTurnCounter
+                }));
+              }
+              const parts = content?.modelTurn?.parts;
+              if (Array.isArray(parts)) {
+                for (const part of parts) {
+                  if (part?.inlineData?.data) {
+                    clientWs.send(JSON.stringify({
+                      type: 'LIVE_AUDIO',
+                      audio: part.inlineData.data,
+                      liveTurnId: liveTurnCounter
+                    }));
+                  }
+                }
+              }
+              if (message?.toolCall?.functionCalls && Array.isArray(message.toolCall.functionCalls)) {
+                clientWs.send(JSON.stringify({
+                  toolCall: { functionCalls: message.toolCall.functionCalls },
+                  live: true
+                }));
+              }
+              if (content?.turnComplete) {
+                liveTurnCounter += 1;
+                clientWs.send(JSON.stringify({
+                  type: 'LIVE_TURN_COMPLETE',
+                  liveTurnId: liveTurnCounter
+                }));
+              }
+            },
+            onerror: (err: any) => {
+              console.warn('[LiveStream] Gemini Live error:', err?.message || err);
+              closeLiveSession();
+              if (!isConnectionClosed && clientWs.readyState === WebSocket.OPEN) {
+                clientWs.send(JSON.stringify({
+                  type: 'LIVE_STREAM_UNAVAILABLE',
+                  reason: 'Live stream interrupted; switched to standard voice turn mode.'
+                }));
+              }
+            },
+            onclose: () => {
+              if (liveSession === session) {
+                liveSession = null;
+                liveSessionVoice = '';
+                if (!isConnectionClosed && clientWs.readyState === WebSocket.OPEN) {
+                  clientWs.send(JSON.stringify({
+                    type: 'LIVE_STREAM_UNAVAILABLE',
+                    reason: 'Live session closed; switched to standard voice mode.'
+                  }));
+                }
+              }
+            }
+          }
+        });
+
+        if (isConnectionClosed || clientWs.readyState !== WebSocket.OPEN) {
+          try { session.close(); } catch {}
+          return;
+        }
+        liveSession = session;
+        liveSessionVoice = mappedVoice;
+        isOpeningLiveSession = false;
+        clientWs.send(JSON.stringify({
+          type: 'LIVE_STREAM_READY',
+          model: 'gemini-4-live',
+          voice: mappedVoice
+        }));
+      } catch (err: any) {
+        isOpeningLiveSession = false;
+        console.warn('[LiveStream] Could not open gemini-4-live session:', err?.message || err);
+        if (!isConnectionClosed && clientWs.readyState === WebSocket.OPEN) {
+          clientWs.send(JSON.stringify({
+            type: 'LIVE_STREAM_UNAVAILABLE',
+            reason: err?.message || 'Live API unavailable on this key right now; using standard voice mode.'
+          }));
+        }
+      }
+    };
+
+    const checkWsTurnRate = (): boolean => {
+      const now = Date.now();
+      while (wsTurnTimestamps.length > 0 && now - wsTurnTimestamps[0]! > RATE_WINDOW_MINUTE_MS) {
+        wsTurnTimestamps.shift();
+      }
+      if (wsTurnTimestamps.length >= WS_TURNS_PER_MIN) {
+        return false;
+      }
+      wsTurnTimestamps.push(now);
+      return true;
+    };
 
     // Per-connection multi-turn conversation history
     const conversationHistory: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
@@ -1784,6 +2257,40 @@ async function startServer() {
                 else if (act === 'hide_pointer') spokenReply = 'Dismissing the screen pointer, sir.';
                 else if (target) spokenReply = `Selecting ${target} now, sir.`;
                 else spokenReply = 'Executing that on screen now, sir.';
+              }
+            } else if (fc.name === 'readScreenText') {
+              if (!spokenReply) {
+                spokenReply = 'Checking what is currently on your screen, sir.';
+              }
+            } else if (fc.name === 'takeScreenshot') {
+              if (!spokenReply) {
+                spokenReply = 'Capturing a private screenshot now, sir.';
+              }
+            } else if (fc.name === 'setAlarm') {
+              if (!spokenReply) {
+                const hh = String(fc.args?.hour ?? 7).padStart(2, '0');
+                const mm = String(fc.args?.minute ?? 0).padStart(2, '0');
+                spokenReply = `Opening the clock to set an alarm for ${hh}:${mm}, sir.`;
+              }
+            } else if (fc.name === 'openCamera') {
+              if (!spokenReply) {
+                spokenReply = `Opening the ${fc.args?.mode === 'video' ? 'video camera' : 'camera'}, sir.`;
+              }
+            } else if (fc.name === 'youtubeSearch') {
+              if (!spokenReply) {
+                spokenReply = `Searching YouTube for ${fc.args?.query || 'that'}, sir.`;
+              }
+            } else if (fc.name === 'openWhatsAppChat') {
+              if (!spokenReply) {
+                spokenReply = 'Opening the WhatsApp draft for your review, sir. Please tap Send yourself once you are ready.';
+              }
+            } else if (fc.name === 'openSettingsScreen') {
+              if (!spokenReply) {
+                spokenReply = `Opening ${fc.args?.section || 'Android'} settings, sir.`;
+              }
+            } else if (fc.name === 'openNotifications') {
+              if (!spokenReply) {
+                spokenReply = 'Opening notifications, sir.';
               }
             }
           }
@@ -2051,8 +2558,36 @@ Respond in strict JSON format only.`;
           return;
         }
 
+        // Phase 4: Real-time bidirectional Gemini Live API streaming controls
+        if (msg.type === 'START_LIVE_STREAM') {
+          await startLiveStreamSession(msg.voiceName, msg.personalityMode);
+          return;
+        }
+        if (msg.type === 'STOP_LIVE_STREAM') {
+          closeLiveSession();
+          return;
+        }
+        if (msg.type === 'LIVE_AUDIO_CHUNK' && typeof msg.audio === 'string' && msg.audio.length > 0) {
+          if (liveSession && msg.audio.length <= 200000) {
+            try {
+              liveSession.sendRealtimeInput({
+                audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' }
+              });
+            } catch (err: any) {
+              console.warn('[LiveStream] Forward audio error:', err?.message || err);
+            }
+          } else if (!liveSession && !isOpeningLiveSession && clientWs.readyState === WebSocket.OPEN) {
+            clientWs.send(JSON.stringify({
+              type: 'LIVE_STREAM_UNAVAILABLE',
+              reason: 'Live stream not active; falling back to standard voice mode.'
+            }));
+          }
+          return;
+        }
+
         // Handle user interruption (barge-in): cancel any in-flight reply immediately
         if (msg.type === 'INTERRUPT') {
+          liveTurnCounter += 1;
           if (typeof msg.clientTurnId === 'number' && msg.clientTurnId > activeTurnId) {
             activeTurnId = msg.clientTurnId;
           } else {
@@ -2060,7 +2595,7 @@ Respond in strict JSON format only.`;
           }
           isProcessingTurn = false;
           if (clientWs.readyState === WebSocket.OPEN) {
-            clientWs.send(JSON.stringify({ interrupted: true, turnId: activeTurnId }));
+            clientWs.send(JSON.stringify({ interrupted: true, turnId: activeTurnId, liveTurnId: liveTurnCounter }));
           }
           return;
         }
@@ -2104,11 +2639,17 @@ Respond in strict JSON format only.`;
           return;
         }
         if (msg.type === 'SET_SETTINGS') {
+          let voiceChanged = false;
           if (typeof msg.personalityMode === 'string') {
             userPersonalityMode = msg.personalityMode;
           }
           if (typeof msg.voiceName === 'string') {
-            userVoiceName = resolveTtsVoice(msg.voiceName);
+            const nextVoice = resolveTtsVoice(msg.voiceName);
+            voiceChanged = nextVoice !== userVoiceName;
+            userVoiceName = nextVoice;
+          }
+          if (voiceChanged && liveSession) {
+            void startLiveStreamSession(userVoiceName, userPersonalityMode);
           }
           return;
         }
@@ -2130,23 +2671,36 @@ Respond in strict JSON format only.`;
 
         // Text prompt handling (super-fast turn)
         if (msg.textPrompt) {
-          await handleFastTurn(msg.textPrompt, msg.clientTime, msg.clientTurnId);
+          if (!checkWsTurnRate()) {
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.send(JSON.stringify({ error: 'Too many voice requests per minute. Please slow down.' }));
+            }
+            return;
+          }
+          await handleFastTurn(String(msg.textPrompt).slice(0, 6000), msg.clientTime, msg.clientTurnId);
           return;
         }
 
         if (msg.clientContent?.turns?.[0]?.parts?.[0]?.text) {
-          const userText = msg.clientContent.turns[0].parts[0].text;
+          if (!checkWsTurnRate()) return;
+          const userText = String(msg.clientContent.turns[0].parts[0].text).slice(0, 6000);
           await handleFastTurn(userText, msg.clientTime, msg.clientTurnId);
           return;
         }
 
         // Handle WAV audio turn fallback from client VAD
         if (msg.audioWav) {
+          if (!checkWsTurnRate()) {
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.send(JSON.stringify({ error: 'Too many voice requests per minute. Please pause briefly.' }));
+            }
+            return;
+          }
           await handleAudioWavTurn(msg.audioWav, msg.clientTime, msg.clientTurnId);
           return;
         }
 
-        // Handle tool responses from client
+        // Handle tool responses from client (forward to Live session if active!)
         if (msg.toolResponse) {
           if (msg.toolResponse.functionResponses) {
             for (const fr of msg.toolResponse.functionResponses) {
@@ -2162,6 +2716,15 @@ Respond in strict JSON format only.`;
                 }
               }
             }
+            if (liveSession) {
+              try {
+                liveSession.sendToolResponse({
+                  functionResponses: msg.toolResponse.functionResponses
+                });
+              } catch (err: any) {
+                console.warn('[LiveStream] Tool response forward warning:', err?.message || err);
+              }
+            }
           }
           return;
         }
@@ -2174,6 +2737,10 @@ Respond in strict JSON format only.`;
       isConnectionClosed = true;
       isProcessingTurn = false;
       activeTurnId += 100000;
+      closeLiveSession();
+      const remaining = Math.max(0, (wsConnectionsPerIp.get(clientIp) || 1) - 1);
+      if (remaining === 0) wsConnectionsPerIp.delete(clientIp);
+      else wsConnectionsPerIp.set(clientIp, remaining);
       conversationHistory.length = 0;
       sentVoiceTurnIds.clear();
       clientWs.removeAllListeners();

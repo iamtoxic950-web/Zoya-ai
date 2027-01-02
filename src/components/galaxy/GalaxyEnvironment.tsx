@@ -22,9 +22,9 @@ export function GalaxyEnvironment({ outputAnalyser, state }: GalaxyEnvironmentPr
   const rotationAccY = useRef(0);
   const rotationAccX = useRef(0);
 
-  // Thousands of tiny subtle white stars and slow-drifting digital dust
+  // Subtle white stars and slow-drifting digital dust (tuned for mobile GPU)
   const cosmicDust = useMemo(() => {
-    const count = 3000;
+    const count = 1200;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     const originalPositions = new Float32Array(count * 3);
@@ -65,9 +65,9 @@ export function GalaxyEnvironment({ outputAnalyser, state }: GalaxyEnvironmentPr
     return { positions, originalPositions, colors, radii, count };
   }, []);
 
-  // Dense outer orbital nebula particle cloud
+  // Outer orbital nebula particle cloud (tuned for mobile GPU)
   const nebulaCloud = useMemo(() => {
-    const count = 1800;
+    const count = 700;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     const originalPositions = new Float32Array(count * 3);
@@ -111,7 +111,7 @@ export function GalaxyEnvironment({ outputAnalyser, state }: GalaxyEnvironmentPr
     let targetMid = 0;
     let targetTreble = 0;
 
-    // Process outputAnalyser frequency data when Zoya is speaking
+    // Process outputAnalyser frequency data when NEC is speaking
     if (state === 'SPEAKING' && outputAnalyser) {
       try {
         if (freqBufferRef.current.length !== outputAnalyser.frequencyBinCount) {
@@ -184,22 +184,25 @@ export function GalaxyEnvironment({ outputAnalyser, state }: GalaxyEnvironmentPr
       nebulaParticlesRef.current.rotation.y = -rotationAccY.current * 1.6;
       nebulaParticlesRef.current.rotation.z = Math.sin(time * 0.5) * 0.1 + treble * 0.3;
 
-      const posArray = nebulaParticlesRef.current.geometry.attributes.position.array as Float32Array;
-      const { originalPositions, count } = nebulaCloud;
+      // Only rewrite GPU vertex buffer while audio reactivity is actually active
+      if (state === 'SPEAKING' || bass > 0.005 || mid > 0.005 || treble > 0.005) {
+        const posArray = nebulaParticlesRef.current.geometry.attributes.position.array as Float32Array;
+        const { originalPositions, count } = nebulaCloud;
 
-      // Radial displacement and harmonic frequency excitation
-      for (let i = 0; i < count; i++) {
-        const idx = i * 3;
-        const ox = originalPositions[idx];
-        const oy = originalPositions[idx + 1];
-        const oz = originalPositions[idx + 2];
+        // Radial displacement and harmonic frequency excitation
+        for (let i = 0; i < count; i++) {
+          const idx = i * 3;
+          const ox = originalPositions[idx];
+          const oy = originalPositions[idx + 1];
+          const oz = originalPositions[idx + 2];
 
-        const freqFactor = 1.0 + (bass * 0.22 + mid * 0.15) * Math.sin(time * 4.0 + i);
-        posArray[idx] = ox * freqFactor;
-        posArray[idx + 1] = oy * (1.0 + mid * 0.35 * Math.cos(time * 3.0 + i));
-        posArray[idx + 2] = oz * freqFactor;
+          const freqFactor = 1.0 + (bass * 0.22 + mid * 0.15) * Math.sin(time * 4.0 + i);
+          posArray[idx] = ox * freqFactor;
+          posArray[idx + 1] = oy * (1.0 + mid * 0.35 * Math.cos(time * 3.0 + i));
+          posArray[idx + 2] = oz * freqFactor;
+        }
+        nebulaParticlesRef.current.geometry.attributes.position.needsUpdate = true;
       }
-      nebulaParticlesRef.current.geometry.attributes.position.needsUpdate = true;
 
       const nMat = nebulaParticlesRef.current.material as THREE.PointsMaterial;
       // Particle density & radiance scales with vocal harmonics
@@ -220,7 +223,7 @@ export function GalaxyEnvironment({ outputAnalyser, state }: GalaxyEnvironmentPr
         <Stars 
           radius={80} 
           depth={50} 
-          count={6000} 
+          count={2500} 
           factor={2.8} 
           saturation={0} 
           fade 
@@ -229,7 +232,7 @@ export function GalaxyEnvironment({ outputAnalyser, state }: GalaxyEnvironmentPr
         <Stars 
           radius={160} 
           depth={90} 
-          count={4000} 
+          count={1500} 
           factor={4.0} 
           saturation={0} 
           fade 

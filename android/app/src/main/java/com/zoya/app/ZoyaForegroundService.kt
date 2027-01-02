@@ -1,5 +1,7 @@
 package com.zoya.app
 
+import android.Manifest
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,15 +9,17 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 /**
- * Android Foreground Service for Zoya AI.
+ * Android Foreground Service for NEC.
  * Ensures the assistant audio session / WebSocket continuity remains stable while running.
- * Conforms strictly to Android 14+ (API 34) foreground service type specifications.
+ * Conforms strictly to Android 14/15 (API 34/35) foreground service type & permission rules.
  */
 class ZoyaForegroundService : Service() {
 
@@ -30,14 +34,44 @@ class ZoyaForegroundService : Service() {
         var isServiceRunning = false
             private set
 
-        fun start(context: Context) {
+        @Volatile
+        var lastErrorMessage: String = ""
+            private set
+
+        fun hasMicrophonePermission(context: Context): Boolean {
+            return ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+
+        fun start(context: Context): Pair<Boolean, String> {
+            lastErrorMessage = ""
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasMicrophonePermission(context)) {
+                val msg = "Microphone permission is required before starting the background voice service on Android 11+."
+                lastErrorMessage = msg
+                return Pair(false, msg)
+            }
+
             val intent = Intent(context, ZoyaForegroundService::class.java).apply {
                 action = ACTION_START
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                Pair(true, "Background voice service started.")
+            } catch (e: Exception) {
+                val msg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                    "Android blocked starting the background service from the background. Open NEC first and retry."
+                } else {
+                    "Unable to start background voice service: ${e.message ?: "unknown error"}"
+                }
+                lastErrorMessage = msg
+                isServiceRunning = false
+                Pair(false, msg)
             }
         }
 
@@ -45,6 +79,7 @@ class ZoyaForegroundService : Service() {
             val intent = Intent(context, ZoyaForegroundService::class.java).apply {
                 action = ACTION_STOP
             }
+            isServiceRunning = false
             context.stopService(intent)
         }
     }
@@ -60,12 +95,16 @@ class ZoyaForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        startForegroundWithNotification()
-        isServiceRunning = true
-        return START_STICKY
+        val started = startForegroundWithNotification()
+        isServiceRunning = started
+        if (!started) {
+            stopSelf()
+        }
+        // Avoid invalid Android 15 background FGS restarts after system kill
+        return START_NOT_STICKY
     }
 
-    private fun startForegroundWithNotification() {
+    private fun startForegroundWithNotification(): Boolean {
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -86,15 +125,30 @@ class ZoyaForegroundService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val hasMic = hasMicrophonePermission(this)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasMic) {
+                    lastErrorMessage = "Microphone permission is missing; refusing microphone foreground service."
+                    return false
+                }
+                val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                } else {
+                    0
+                }
+                startForeground(NOTIFICATION_ID, notification, serviceType)
             } else {
-                0
+                startForeground(NOTIFICATION_ID, notification)
             }
-            startForeground(NOTIFICATION_ID, notification, serviceType)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+            lastErrorMessage = ""
+            true
+        } catch (se: SecurityException) {
+            lastErrorMessage = "Android denied foreground microphone service: ${se.message ?: "permission missing"}"
+            false
+        } catch (e: Exception) {
+            lastErrorMessage = "Foreground service failed to start: ${e.message ?: "unknown error"}"
+            false
         }
     }
 

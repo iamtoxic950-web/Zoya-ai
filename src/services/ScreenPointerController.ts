@@ -32,6 +32,7 @@ export interface ScreenActionArgs {
   xPercent?: number;
   yPercent?: number;
   submit?: boolean;
+  confirmed?: boolean;
 }
 
 type PointerListener = (state: ScreenPointerState) => void;
@@ -262,12 +263,15 @@ class ScreenPointerController {
     );
   }
 
-  public async executeAction(rawArgs: ScreenActionArgs): Promise<{ success: boolean; message: string }> {
+  public async executeAction(
+    rawArgs: ScreenActionArgs
+  ): Promise<{ success: boolean; message: string; requiresConfirmation?: boolean }> {
     const action = String(rawArgs?.action || 'tap').trim().toLowerCase();
     const targetText = rawArgs?.targetText ? String(rawArgs.targetText).trim() : '';
     const textToType = rawArgs?.text !== undefined ? String(rawArgs.text) : '';
     const direction = String(rawArgs?.direction || 'down').trim().toLowerCase();
     const submit = Boolean(rawArgs?.submit);
+    const confirmed = Boolean(rawArgs?.confirmed);
     const { w, h } = getViewportSize();
 
     if (action === 'hide_pointer' || action === 'hide') {
@@ -293,6 +297,7 @@ class ScreenPointerController {
             xPercent: rawArgs?.xPercent ?? -1,
             yPercent: rawArgs?.yPercent ?? -1,
             submit,
+            confirmed,
           },
         }).catch(() => null)
       : Promise.resolve(null);
@@ -364,9 +369,12 @@ class ScreenPointerController {
       nativeResult = await nativePromise;
       this.scheduleAutoHide(2100);
       if (isNativeAndroid()) {
+        const msg = String(nativeResult?.result?.message || `Could not find target '${targetText || 'on screen'}'.`);
+        const reqConfirm = Boolean(nativeResult?.result?.requiresConfirmation) || msg.startsWith('CONFIRMATION_REQUIRED:');
         return {
-          success: nativeResult?.result?.success === true,
-          message: nativeResult?.result?.message || `Could not find target '${targetText || 'on screen'}'.`,
+          success: reqConfirm ? false : nativeResult?.result?.success === true,
+          message: msg,
+          requiresConfirmation: reqConfirm || undefined,
         };
       }
       return {
@@ -495,9 +503,18 @@ class ScreenPointerController {
 
       nativeResult = await nativePromise;
       this.scheduleAutoHide(2400);
+      const nativeMsg = String(nativeResult?.result?.message || '');
+      const reqConfirm = Boolean(nativeResult?.result?.requiresConfirmation) || nativeMsg.startsWith('CONFIRMATION_REQUIRED:');
+      if (reqConfirm) {
+        return {
+          success: false,
+          message: nativeMsg || 'Confirmation required before submitting.',
+          requiresConfirmation: true,
+        };
+      }
       return {
         success: Boolean(inputEl || nativeResult?.result?.success),
-        message: inputEl ? `Typed "${textToType}"` : nativeResult?.result?.message || 'Dispatched text input',
+        message: inputEl ? `Typed "${textToType}"` : nativeMsg || 'Dispatched text input',
       };
     }
 

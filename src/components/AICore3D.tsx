@@ -77,6 +77,7 @@ interface AICore3DProps {
   dueReminder?: ReminderItem | null;
   onDismissDueReminder?: () => void;
   onOpenReminders?: () => void;
+  isActive?: boolean;
 }
 
 const starVertexShader = /* glsl */ `
@@ -482,14 +483,27 @@ export const AICore3D = React.memo(function AICore3D({
   onOpenMenu,
   dueReminder,
   onDismissDueReminder,
-  onOpenReminders
+  onOpenReminders,
+  isActive = true
 }: AICore3DProps) {
   const [profile, setProfile] = useState(() => getAdaptiveRenderProfile());
   const [webglAvailable] = useState(() => checkWebGLAvailable());
   const [contextLost, setContextLost] = useState(false);
   const [canvasFailed, setCanvasFailed] = useState(false);
+  const [isPageVisible, setIsPageVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState === 'visible'
+  );
 
   const showFallbackOrb = !webglAvailable || contextLost || canvasFailed;
+  const shouldAnimate = isActive && isPageVisible;
+
+  useEffect(() => {
+    const onVisibility = () => {
+      setIsPageVisible(document.visibilityState === 'visible');
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
 
   useEffect(() => {
     let orientTimer = 0;
@@ -538,6 +552,7 @@ export const AICore3D = React.memo(function AICore3D({
       {!showFallbackOrb && (
         <WebGLCanvasBoundary onError={() => setCanvasFailed(true)}>
           <Canvas
+            frameloop={shouldAnimate ? 'always' : 'never'}
             camera={cameraConfig}
             dpr={profile.dpr}
             gl={glConfig}

@@ -1,4 +1,4 @@
-import { Conversation, ChatMessage } from '../types';
+import { Conversation, ChatMessage, ChatAttachment } from '../types';
 import { scheduleNativeBackupSync } from './LocalDeviceStorage';
 
 const CHAT_STORAGE_KEY = 'zoya_chat_history_v2';
@@ -56,11 +56,18 @@ class ChatHistoryService {
       localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(convs));
       scheduleNativeBackupSync();
     } catch (e) {
-      // If base64 audio clips exceed localStorage quota, preserve all text history cleanly
+      // If base64 audio clips or image previews exceed localStorage quota, preserve all text history cleanly
       try {
         const textOnly = convs.map((c) => ({
           ...c,
-          messages: c.messages.map(({ audioBase64: _audio, ...rest }) => rest)
+          messages: c.messages.map(({ audioBase64: _audio, attachments, ...rest }) => ({
+            ...rest,
+            ...(attachments
+              ? {
+                  attachments: attachments.map(({ previewDataUrl: _preview, dataBase64: _b64, textContent: _txt, ...meta }) => meta)
+                }
+              : {})
+          }))
         }));
         this.conversations = textOnly;
         localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(textOnly));
@@ -140,13 +147,14 @@ class ChatHistoryService {
 
   public async addMessage(
     conversationId: string,
-    message: { sender: 'user' | 'zoya'; text: string; audioBase64?: string }
+    message: { sender: 'user' | 'zoya'; text: string; audioBase64?: string; attachments?: ChatAttachment[] }
   ): Promise<Conversation> {
     const current = this.loadFromStorage();
     const convIndex = current.findIndex((c) => c.id === conversationId);
 
     if (convIndex === -1) {
-      const created = await this.createConversation(message.text.slice(0, 30));
+      const titleSeed = message.text || message.attachments?.[0]?.name || 'New Conversation';
+      const created = await this.createConversation(titleSeed.slice(0, 30));
       return this.addMessage(created.id, message);
     }
 
@@ -156,7 +164,8 @@ class ChatHistoryService {
       sender: message.sender,
       text: message.text,
       timestamp: Date.now(),
-      audioBase64: message.audioBase64
+      audioBase64: message.audioBase64,
+      ...(message.attachments && message.attachments.length > 0 ? { attachments: message.attachments } : {})
     };
 
     const target = current[convIndex];
@@ -166,9 +175,9 @@ class ChatHistoryService {
     if (
       (target.title === 'New Conversation' || target.title === 'Active Session') &&
       message.sender === 'user' &&
-      message.text
+      (message.text || message.attachments?.[0]?.name)
     ) {
-      newTitle = message.text.slice(0, 35).trim();
+      newTitle = (message.text || message.attachments?.[0]?.name || 'Attachment').slice(0, 35).trim();
     }
 
     const updatedConv: Conversation = {

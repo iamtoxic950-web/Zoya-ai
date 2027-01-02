@@ -137,6 +137,7 @@ function ZoyaApp() {
           requestMicAccess={requestMicAccess}
           sendTextPrompt={sendTextPrompt}
           showHud={activeTab === 'home'}
+          isActive={activeTab === 'home'}
           onOpenMenu={handleOpenMenu}
           dueReminder={dueReminder}
           onDismissDueReminder={handleDismissDueReminder}

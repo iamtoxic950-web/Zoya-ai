@@ -14,6 +14,35 @@ export function pcmToBase64(pcmData: Float32Array): string {
 }
 
 /**
+ * Downsamples arbitrary microphone sample rate to 16kHz mono 16-bit LE PCM base64
+ * for real-time Gemini Live API streaming (`audio/pcm;rate=16000`).
+ */
+export function pcmToPcm16kBase64(pcmData: Float32Array, inputSampleRate = 16000): string {
+  const targetSampleRate = 16000;
+  let processed = pcmData;
+  if (inputSampleRate > 0 && inputSampleRate !== targetSampleRate) {
+    const ratio = inputSampleRate / targetSampleRate;
+    const newLength = Math.max(1, Math.round(pcmData.length / ratio));
+    const resampled = new Float32Array(newLength);
+    for (let i = 0; i < newLength; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(pcmData.length, Math.floor((i + 1) * ratio));
+      if (end > start) {
+        let sum = 0;
+        for (let j = start; j < end; j++) {
+          sum += pcmData[j];
+        }
+        resampled[i] = sum / (end - start);
+      } else {
+        resampled[i] = pcmData[Math.min(start, pcmData.length - 1)] || 0;
+      }
+    }
+    processed = resampled;
+  }
+  return pcmToBase64(processed);
+}
+
+/**
  * Downsamples arbitrary AudioContext sample rate to 16000Hz and normalizes soft speech levels
  * so normal/quiet conversational voice is always clear and in standard 16kHz mono PCM WAV format.
  */

@@ -83,4 +83,5 @@
 
     <!-- Optional Device Integration Permissions -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 </manifest>

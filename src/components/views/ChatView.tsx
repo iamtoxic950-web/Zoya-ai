@@ -8,9 +8,13 @@ import {
   VolumeX,
   Menu,
   Sparkles,
-  Bot
+  Bot,
+  Paperclip,
+  X,
+  FileText,
+  Image as ImageIcon
 } from 'lucide-react';
-import { Conversation, ChatMessage, ZoyaPersonalityMode } from '../../types';
+import { Conversation, ChatAttachment, ZoyaPersonalityMode } from '../../types';
 import { chatHistoryService } from '../../services/ChatHistoryService';
 import { settingsService } from '../../services/SettingsService';
 import { memoryService } from '../../services/MemoryService';
@@ -18,6 +22,54 @@ import { getLocalDeviceId } from '../../services/LocalDeviceStorage';
 import { getApiEndpoint, probeBackendHealth, getApiConfigDiagnostics } from '../../config/api';
 import { screenPointerController } from '../../services/ScreenPointerController';
 import { zoyaAndroid } from '../../services/ZoyaAndroidService';
+
+const MAX_ATTACHMENTS = 3;
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_TEXT_CHARS = 40000;
+const MAX_STORED_PREVIEW_CHARS = 180000;
+const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.csv', '.json', '.js', '.jsx', '.ts', '.tsx', '.py', '.html', '.css', '.xml', '.yml', '.yaml', '.log']);
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function classifyAttachmentFile(file: File): { kind: 'image' | 'pdf' | 'text'; mimeType: string } | null {
+  const mime = (file.type || '').toLowerCase();
+  const lowerName = (file.name || '').toLowerCase();
+  const dotIdx = lowerName.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : '';
+
+  if (ALLOWED_IMAGE_TYPES.has(mime)) {
+    return { kind: 'image', mimeType: mime };
+  }
+  if (mime === 'application/pdf' || ext === '.pdf') {
+    return { kind: 'pdf', mimeType: 'application/pdf' };
+  }
+  if (
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/javascript' ||
+    TEXT_EXTENSIONS.has(ext)
+  ) {
+    return {
+      kind: 'text',
+      mimeType: mime && (mime.startsWith('text/') || mime === 'application/json' || mime === 'application/javascript') ? mime : 'text/plain'
+    };
+  }
+  return null;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(new Error('Could not read file.'));
+    reader.readAsDataURL(file);
+  });
+}
 
 interface ChatViewProps {
   onBackToVoice: () => void;
@@ -30,8 +82,11 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Load or create active conversation
   useEffect(() => {
@@ -61,17 +116,116 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [conversation?.messages, isLoading]);
 
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setAttachmentError(null);
+    const remainingSlots = MAX_ATTACHMENTS - pendingAttachments.length;
+    if (remainingSlots <= 0) {
+      setAttachmentError(`Maximum ${MAX_ATTACHMENTS} attachments per message.`);
+      return;
+    }
+
+    const accepted: ChatAttachment[] = [];
+    let firstError: string | null = null;
+
+    for (const file of files.slice(0, remainingSlots)) {
+      const classified = classifyAttachmentFile(file);
+      if (!classified) {
+        firstError = firstError || `Unsupported file "${file.name}". Use PNG/JPEG/WEBP, PDF, or text/code files.`;
+        continue;
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        firstError = firstError || `"${file.name}" exceeds 4 MB limit.`;
+        continue;
+      }
+
+      try {
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        if (classified.kind === 'text') {
+          const content = (await file.text()).slice(0, MAX_TEXT_CHARS);
+          accepted.push({
+            id,
+            name: file.name,
+            mimeType: classified.mimeType,
+            size: file.size,
+            kind: 'text',
+            textContent: content
+          });
+        } else {
+          const dataUrl = await readFileAsDataUrl(file);
+          const commaIdx = dataUrl.indexOf(',');
+          const dataBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+          if (!dataBase64) {
+            firstError = firstError || `Could not process "${file.name}".`;
+            continue;
+          }
+          accepted.push({
+            id,
+            name: file.name,
+            mimeType: classified.mimeType,
+            size: file.size,
+            kind: classified.kind,
+            dataBase64,
+            previewDataUrl: classified.kind === 'image' ? dataUrl : undefined
+          });
+        }
+      } catch {
+        firstError = firstError || `Failed to read "${file.name}".`;
+      }
+    }
+
+    if (files.length > remainingSlots && !firstError) {
+      firstError = `Only first ${remainingSlots} file(s) added (max ${MAX_ATTACHMENTS} per message).`;
+    }
+
+    if (accepted.length > 0) {
+      setPendingAttachments((prev) => [...prev, ...accepted].slice(0, MAX_ATTACHMENTS));
+    }
+    if (firstError) {
+      setAttachmentError(firstError);
+    }
+  };
+
+  const handleRemoveAttachment = (id: string) => {
+    setPendingAttachments((prev) => prev.filter((att) => att.id !== id));
+    setAttachmentError(null);
+  };
+
   const handleSendMessage = async (textToSend?: string) => {
-    const text = (textToSend || inputText).trim();
-    if (!text || isLoading || !conversation) return;
+    const text = (textToSend ?? inputText).trim();
+    const attsToSend = textToSend !== undefined ? [] : [...pendingAttachments];
+    if ((!text && attsToSend.length === 0) || isLoading || !conversation) return;
 
     setInputText('');
+    if (attsToSend.length > 0) {
+      setPendingAttachments([]);
+    }
+    setAttachmentError(null);
     setIsLoading(true);
 
-    // 1. Add user message locally and to storage
+    // 1. Save lightweight attachment metadata in local/cloud history to avoid overflowing storage limits
+    const storedAttachments: ChatAttachment[] | undefined =
+      attsToSend.length > 0
+        ? attsToSend.map((att) => ({
+            id: att.id,
+            name: att.name,
+            mimeType: att.mimeType,
+            size: att.size,
+            kind: att.kind,
+            previewDataUrl:
+              att.kind === 'image' && att.previewDataUrl && att.previewDataUrl.length <= MAX_STORED_PREVIEW_CHARS
+                ? att.previewDataUrl
+                : undefined
+          }))
+        : undefined;
+
     await chatHistoryService.addMessage(conversation.id, {
       sender: 'user',
-      text
+      text,
+      attachments: storedAttachments
     });
 
     const settings = settingsService.getSettings();
@@ -90,7 +244,17 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
       voiceName: settings.voiceName,
       memories: memoryService.getMemoriesList(),
       includeAudio: settings.autoSpeakChat,
-      conversationHistory: historyPayload
+      conversationHistory: historyPayload,
+      attachments:
+        attsToSend.length > 0
+          ? attsToSend.map((att) => ({
+              name: att.name,
+              mimeType: att.mimeType,
+              kind: att.kind,
+              dataBase64: att.dataBase64,
+              textContent: att.textContent
+            }))
+          : undefined
     });
 
     const chatEndpoint = getApiEndpoint('/api/chat');
@@ -126,6 +290,18 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
       }
 
       if (!response.ok) {
+        if (response.status === 429) {
+          const limitMsg =
+            typeof parsedBody?.error === 'string' && parsedBody.error.trim()
+              ? parsedBody.error.trim()
+              : 'Too many requests right now. Please wait a minute and try again.';
+          const limitedUpdated = await chatHistoryService.addMessage(conversation.id, {
+            sender: 'zoya',
+            text: limitMsg
+          });
+          setConversation(limitedUpdated);
+          return;
+        }
         const renderRouting = response.headers.get('x-render-routing') || '';
         const isRenderSuspended =
           response.status === 503 && (renderRouting.includes('suspend') || /service suspended/i.test(rawText));
@@ -401,7 +577,45 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
                     : 'bg-white/[0.045] backdrop-blur-xl border border-white/[0.12] text-white shadow-[0_0_20px_rgba(255,255,255,0.06)]'
                 }`}
               >
-                <div className="whitespace-pre-wrap font-sans tracking-wide">{msg.text}</div>
+                {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    {msg.attachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="rounded-xl border border-white/[0.16] bg-black/30 overflow-hidden max-w-[200px]"
+                      >
+                        {att.kind === 'image' && att.previewDataUrl ? (
+                          <div className="flex flex-col">
+                            <img
+                              src={att.previewDataUrl}
+                              alt={att.name}
+                              className="max-h-36 w-full object-cover"
+                            />
+                            <div className="px-2 py-1 text-[10px] text-white/70 truncate">
+                              {att.name}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 px-2.5 py-2">
+                            {att.kind === 'image' ? (
+                              <ImageIcon className="w-3.5 h-3.5 text-white/70 shrink-0" />
+                            ) : (
+                              <FileText className="w-3.5 h-3.5 text-white/70 shrink-0" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-[11px] text-white/85 truncate">{att.name}</div>
+                              <div className="text-[9px] text-white/45">{formatBytes(att.size)}</div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {msg.text && (
+                  <div className="whitespace-pre-wrap font-sans tracking-wide">{msg.text}</div>
+                )}
 
                 {/* Optional Play Voice Button for Zoya Replies */}
                 {!isUser && msg.audioBase64 && (
@@ -453,34 +667,110 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
         }}
         className="relative z-10 pt-3 sm:px-6 sm:pt-3.5 liquid-glass-footer"
       >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSendMessage();
-          }}
-          className="max-w-4xl mx-auto flex items-center gap-2"
-        >
-          <div className="relative flex-1">
-            <input
-              type="text"
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              placeholder="Message NEC..."
-              disabled={isLoading}
-              className="w-full min-h-[44px] bg-white/[0.05] border border-white/[0.15] hover:border-white/[0.28] focus:border-white/50 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder:text-white/45 font-sans tracking-wide focus:outline-none focus:shadow-[0_0_15px_rgba(255,255,255,0.12)] transition-all"
-            />
-          </div>
+        <div className="max-w-4xl mx-auto">
+          <AnimatePresence>
+            {attachmentError && (
+              <motion.div
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 4 }}
+                className="mb-2 px-3 py-1.5 rounded-xl border border-amber-300/30 bg-amber-500/10 text-amber-200 text-[11px] flex items-center justify-between gap-2"
+              >
+                <span className="truncate">{attachmentError}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachmentError(null)}
+                  className="text-amber-200/70 hover:text-amber-100 shrink-0 cursor-pointer"
+                  aria-label="Dismiss attachment warning"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-          <button
-            type="submit"
-            disabled={!inputText.trim() || isLoading}
-            className="w-11 h-11 rounded-xl bg-white/[0.1] border border-white/[0.24] hover:bg-white/[0.16] hover:border-white/40 text-white/90 flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer shadow-[0_0_12px_rgba(255,255,255,0.09)] shrink-0"
-            title="Send Message"
-            aria-label="Send Message"
+          {pendingAttachments.length > 0 && (
+            <div className="mb-2 flex items-center gap-2 overflow-x-auto pb-1">
+              {pendingAttachments.map((att) => (
+                <div
+                  key={att.id}
+                  className="flex items-center gap-2 rounded-xl border border-white/[0.16] bg-white/[0.06] px-2.5 py-1.5 shrink-0 max-w-[210px]"
+                >
+                  {att.kind === 'image' && att.previewDataUrl ? (
+                    <img
+                      src={att.previewDataUrl}
+                      alt={att.name}
+                      className="w-7 h-7 rounded-md object-cover shrink-0 border border-white/[0.15]"
+                    />
+                  ) : (
+                    <FileText className="w-4 h-4 text-white/75 shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-white/90 truncate">{att.name}</div>
+                    <div className="text-[9px] text-white/45">{formatBytes(att.size)}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveAttachment(att.id)}
+                    className="w-5 h-5 rounded-full bg-white/[0.08] hover:bg-white/[0.2] flex items-center justify-center text-white/75 hover:text-white shrink-0 cursor-pointer"
+                    aria-label={`Remove ${att.name}`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSendMessage();
+            }}
+            className="flex items-center gap-2"
           >
-            <Send className="w-4 h-4" />
-          </button>
-        </form>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/webp,application/pdf,.txt,.md,.csv,.json,.js,.jsx,.ts,.tsx,.py,.html,.css,.xml,.yml,.yaml,.log"
+              onChange={handleFileSelect}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isLoading || pendingAttachments.length >= MAX_ATTACHMENTS}
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.05] border border-white/[0.15] hover:bg-white/[0.12] hover:border-white/[0.3] text-white/80 hover:text-white flex items-center justify-center disabled:opacity-35 disabled:pointer-events-none transition-all cursor-pointer shrink-0"
+              title="Attach image, PDF, or text file (max 3, 4 MB each)"
+              aria-label="Attach file"
+            >
+              <Paperclip className="w-4 h-4" />
+            </button>
+
+            <div className="relative flex-1">
+              <input
+                type="text"
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder={pendingAttachments.length > 0 ? 'Add a caption or ask about attachment...' : 'Message NEC...'}
+                disabled={isLoading}
+                className="w-full min-h-[44px] bg-white/[0.05] border border-white/[0.15] hover:border-white/[0.28] focus:border-white/50 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder:text-white/45 font-sans tracking-wide focus:outline-none focus:shadow-[0_0_15px_rgba(255,255,255,0.12)] transition-all"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={(!inputText.trim() && pendingAttachments.length === 0) || isLoading}
+              className="w-11 h-11 rounded-xl bg-white/[0.1] border border-white/[0.24] hover:bg-white/[0.16] hover:border-white/40 text-white/90 flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer shadow-[0_0_12px_rgba(255,255,255,0.09)] shrink-0"
+              title="Send Message"
+              aria-label="Send Message"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </form>
+        </div>
       </footer>
     </div>
   );

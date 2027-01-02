@@ -1,4 +1,4 @@
-import { pcmToWavBase64, parseAudioBase64 } from '../utils/audio';
+import { pcmToWavBase64, pcmToPcm16kBase64, parseAudioBase64 } from '../utils/audio';
 import { AssistantState } from '../types';
 import { memoryService } from './MemoryService';
 import { settingsService } from './SettingsService';
@@ -13,6 +13,7 @@ interface QueuedAudioChunk {
   responseId: number;
   chunkHash: string;
   base64Pcm: string;
+  isLive?: boolean;
 }
 
 const MAX_RECONNECT_ATTEMPTS = 6;
@@ -143,6 +144,15 @@ export class GeminiLiveSession {
   private isUserCurrentlySpeaking = false;
   private lastSentTurnTime = 0;
   private lastSentText = '';
+
+  // Phase 4: Persistent Gemini Live API bidirectional streaming state
+  private isLiveStreamActive = false;
+  private liveStreamRequested = false;
+  private activeLiveTurnId = 0;
+  private isPlayingLiveTurn = false;
+  private cancelledLiveTurnIds: Set<number> = new Set();
+  private lastLiveVoiceActivityMs = 0;
+  private hasSentLivePreRoll = false;
 
   constructor(
     onStateChange: (state: AssistantState) => void,
@@ -585,10 +595,20 @@ export class GeminiLiveSession {
       (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking);
 
     if (this.activePlaybackResponseId !== null) {
-      this.cancelledResponseIds.add(this.activePlaybackResponseId);
+      if (this.isPlayingLiveTurn) {
+        this.cancelledLiveTurnIds.add(this.activePlaybackResponseId);
+      } else {
+        this.cancelledResponseIds.add(this.activePlaybackResponseId);
+      }
     }
     if (this.activeClientTurnId > 0) {
       this.cancelledResponseIds.add(this.activeClientTurnId);
+    }
+    if (this.isLiveStreamActive) {
+      this.cancelledLiveTurnIds.add(this.activeLiveTurnId);
+      this.activeLiveTurnId += 1;
+      this.lastLiveVoiceActivityMs = Date.now();
+      this.hasSentLivePreRoll = false;
     }
 
     if (globalStartupSequenceState !== 'IDLE') {
@@ -766,6 +786,42 @@ export class GeminiLiveSession {
 
       const isVoiceFrame = rms > 0.006 || avgVoiceEnergy > 14;
 
+      // Phase 4: Real-time bidirectional 16kHz PCM streaming to Gemini Live API
+      // Streams active speech + 750ms trailing silence hangover so server VAD detects end-of-turn cleanly without wasting quota.
+      if (this.isLiveStreamActive) {
+        const nowMs = Date.now();
+        if (isVoiceFrame) {
+          this.lastLiveVoiceActivityMs = nowMs;
+          consecutiveVoiceFrames++;
+          if (consecutiveVoiceFrames >= 1 && !this.isSpeaking) {
+            this.setAuthoritativeState('LISTENING');
+          }
+          if (!this.hasSentLivePreRoll && this.ws && this.ws.readyState === WebSocket.OPEN) {
+            this.hasSentLivePreRoll = true;
+            const preRollToSend = preRollBuffer.slice(Math.max(0, preRollBuffer.length - 4), -1);
+            for (const preFrame of preRollToSend) {
+              try {
+                const preBase64 = pcmToPcm16kBase64(preFrame, sampleRate);
+                this.ws.send(JSON.stringify({ type: 'LIVE_AUDIO_CHUNK', audio: preBase64 }));
+              } catch {}
+            }
+          }
+        } else {
+          consecutiveVoiceFrames = 0;
+        }
+
+        const withinHangover = nowMs - this.lastLiveVoiceActivityMs < 750;
+        if ((isVoiceFrame || withinHangover) && this.ws && this.ws.readyState === WebSocket.OPEN) {
+          try {
+            const pcmBase64 = pcmToPcm16kBase64(frameCopy, sampleRate);
+            this.ws.send(JSON.stringify({ type: 'LIVE_AUDIO_CHUNK', audio: pcmBase64 }));
+          } catch {}
+        } else if (!withinHangover) {
+          this.hasSentLivePreRoll = false;
+        }
+        return;
+      }
+
       if (isVoiceFrame) {
         consecutiveVoiceFrames++;
         silenceDurationMs = 0;
@@ -871,6 +927,11 @@ export class GeminiLiveSession {
       this.wsKeepaliveTimer = null;
     }
     this.isReconnecting = false;
+    this.isLiveStreamActive = false;
+    this.liveStreamRequested = false;
+    this.isPlayingLiveTurn = false;
+    this.lastLiveVoiceActivityMs = 0;
+    this.hasSentLivePreRoll = false;
     this.activeSocketId++;
     if (this.ws) {
       const oldWs = this.ws;
@@ -1124,6 +1185,18 @@ export class GeminiLiveSession {
             } else if (!this.isSpeaking) {
               this.setAuthoritativeState(this.getReadyListeningOrIdleState());
             }
+
+            // Request persistent real-time Gemini Live bidirectional streaming (auto-falls back to WAV turns if unavailable)
+            if (!this.liveStreamRequested) {
+              this.liveStreamRequested = true;
+              ws.send(
+                JSON.stringify({
+                  type: 'START_LIVE_STREAM',
+                  voiceName: currentSettings.voiceName,
+                  personalityMode: currentSettings.personalityMode
+                })
+              );
+            }
           }
 
           memoryService
@@ -1174,6 +1247,70 @@ export class GeminiLiveSession {
 
             if (msg.type === 'AUTH_ERROR') {
               console.warn('[WebSocket] Authentication error from backend:', msg.error);
+              return;
+            }
+
+            // Phase 4: Persistent Gemini Live API streaming events (bypass turn-based activeClientTurnId filter)
+            if (msg.type === 'LIVE_STREAM_READY') {
+              this.isLiveStreamActive = true;
+              this.liveStreamRequested = true;
+              this.activeLiveTurnId = 0;
+              this.cancelledLiveTurnIds.clear();
+              console.info('[VoiceWS] Gemini Live streaming active:', msg.model, msg.voice);
+              return;
+            }
+
+            if (msg.type === 'LIVE_STREAM_UNAVAILABLE') {
+              this.isLiveStreamActive = false;
+              this.liveStreamRequested = false;
+              this.hasSentLivePreRoll = false;
+              console.info('[VoiceWS] Live stream unavailable, using turn-based fallback:', msg.reason);
+              return;
+            }
+
+            if (msg.type === 'LIVE_USER_TRANSCRIPT') {
+              if (typeof msg.text === 'string' && msg.text.trim()) {
+                this.onTranscript?.(msg.text, false);
+              }
+              return;
+            }
+
+            if (msg.type === 'LIVE_MODEL_TRANSCRIPT') {
+              if (typeof msg.text === 'string' && msg.text.trim()) {
+                this.recordAISpokenText(msg.text);
+                this.onTranscript?.(msg.text, true);
+              }
+              return;
+            }
+
+            if (msg.type === 'LIVE_INTERRUPTED') {
+              this.cancelledLiveTurnIds.add(this.activeLiveTurnId);
+              this.activeLiveTurnId =
+                typeof msg.liveTurnId === 'number' && msg.liveTurnId > this.activeLiveTurnId
+                  ? msg.liveTurnId
+                  : this.activeLiveTurnId + 1;
+              if (this.isPlayingLiveTurn) {
+                this.stopCurrentAudioPlayback();
+              }
+              if (this.isSocketOpen()) {
+                this.setAuthoritativeState(this.getReadyListeningOrIdleState());
+              }
+              return;
+            }
+
+            if (msg.type === 'LIVE_AUDIO' && typeof msg.audio === 'string' && msg.audio.length > 0) {
+              const incomingTurnId = typeof msg.liveTurnId === 'number' ? msg.liveTurnId : this.activeLiveTurnId;
+              this.enqueueLiveStreamChunk(incomingTurnId, msg.audio);
+              return;
+            }
+
+            if (msg.type === 'LIVE_TURN_COMPLETE') {
+              if (typeof msg.liveTurnId === 'number' && msg.liveTurnId >= this.activeLiveTurnId) {
+                this.activeLiveTurnId = msg.liveTurnId;
+              } else {
+                this.activeLiveTurnId += 1;
+              }
+              // Do not cut off audio still playing — onended transitions cleanly back to LISTENING/IDLE
               return;
             }
 
@@ -1385,6 +1522,7 @@ export class GeminiLiveSession {
     this.nextAudioChunkStartTime = 0;
     this.activeScheduledChunkCount = 0;
     this.isSpeaking = false;
+    this.isPlayingLiveTurn = false;
     if (this.browserSpeechSafetyTimer) {
       clearTimeout(this.browserSpeechSafetyTimer);
       this.browserSpeechSafetyTimer = null;
@@ -1428,14 +1566,61 @@ export class GeminiLiveSession {
     }
 
     // If a new response starts, cancel and cleanly flush any previous response's audio
-    if (this.activePlaybackResponseId !== null && this.activePlaybackResponseId !== responseId) {
-      this.cancelledResponseIds.add(this.activePlaybackResponseId);
+    if (this.activePlaybackResponseId !== null && (this.isPlayingLiveTurn || this.activePlaybackResponseId !== responseId)) {
+      if (this.isPlayingLiveTurn) {
+        this.cancelledLiveTurnIds.add(this.activePlaybackResponseId);
+      } else {
+        this.cancelledResponseIds.add(this.activePlaybackResponseId);
+      }
       this.stopCurrentAudioPlayback();
     }
 
+    this.isPlayingLiveTurn = false;
     this.activePlaybackResponseId = responseId;
     this.enqueuedChunkHashes.add(chunkHash);
-    this.audioQueue.push({ responseId, chunkHash, base64Pcm });
+    this.audioQueue.push({ responseId, chunkHash, base64Pcm, isLive: false });
+
+    this.scheduleQueuedChunks();
+  }
+
+  /**
+   * Enqueues sequential 24kHz PCM chunks from the persistent Gemini Live API stream.
+   * Multiple chunks sharing the same liveTurnId play back-to-back gaplessly.
+   */
+  private enqueueLiveStreamChunk(liveTurnId: number, base64Pcm: string) {
+    if (!this.isCurrentSession() || !base64Pcm) return;
+    if (this.cancelledLiveTurnIds.has(liveTurnId)) {
+      return;
+    }
+
+    const chunkHash = `live:${liveTurnId}:${base64Pcm.length}:${base64Pcm.slice(0, 24)}:${base64Pcm.slice(-24)}`;
+    if (this.enqueuedChunkHashes.has(chunkHash)) {
+      return;
+    }
+
+    this.clearThinkingSafetyWatchdog();
+    if (this.isAwaitingStartupGreeting()) {
+      globalStartupSequenceState = 'COMPLETED';
+    }
+
+    // Flush previous turn's audio only when switching to a different live turn or out of non-live playback
+    if (
+      this.activePlaybackResponseId !== null &&
+      (!this.isPlayingLiveTurn || this.activePlaybackResponseId !== liveTurnId)
+    ) {
+      if (this.isPlayingLiveTurn) {
+        this.cancelledLiveTurnIds.add(this.activePlaybackResponseId);
+      } else {
+        this.cancelledResponseIds.add(this.activePlaybackResponseId);
+      }
+      this.stopCurrentAudioPlayback();
+    }
+
+    this.isPlayingLiveTurn = true;
+    this.activePlaybackResponseId = liveTurnId;
+    this.activeLiveTurnId = Math.max(this.activeLiveTurnId, liveTurnId);
+    this.enqueuedChunkHashes.add(chunkHash);
+    this.audioQueue.push({ responseId: liveTurnId, chunkHash, base64Pcm, isLive: true });
 
     this.scheduleQueuedChunks();
   }
@@ -1501,11 +1686,12 @@ export class GeminiLiveSession {
             return;
           }
 
-          // Discard stale or cancelled chunks
-          if (
-            this.audioQueue[0].responseId !== this.activeClientTurnId ||
-            this.cancelledResponseIds.has(this.audioQueue[0].responseId)
-          ) {
+          // Discard stale or cancelled chunks (live stream chunks validate against cancelledLiveTurnIds instead of activeClientTurnId)
+          const peek = this.audioQueue[0];
+          const isPeekCancelled = peek.isLive
+            ? this.cancelledLiveTurnIds.has(peek.responseId)
+            : peek.responseId !== this.activeClientTurnId || this.cancelledResponseIds.has(peek.responseId);
+          if (isPeekCancelled) {
             this.audioQueue.shift();
             continue;
           }
@@ -1513,13 +1699,15 @@ export class GeminiLiveSession {
           const item = this.audioQueue.shift()!;
           const audioBuffer = await this.decodeChunkToAudioBuffer(sharedOutputAudioCtx, item.base64Pcm);
 
+          const isItemCancelled = item.isLive
+            ? this.cancelledLiveTurnIds.has(item.responseId)
+            : item.responseId !== this.activeClientTurnId || this.cancelledResponseIds.has(item.responseId);
           if (
             !audioBuffer ||
             !this.isCurrentSession() ||
             this.sessionId !== expectedSessionId ||
             globalPlaybackGeneration !== currentGen ||
-            item.responseId !== this.activeClientTurnId ||
-            this.cancelledResponseIds.has(item.responseId) ||
+            isItemCancelled ||
             !sharedOutputAudioCtx ||
             !sharedOutputAnalyser
           ) {
@@ -1561,11 +1749,14 @@ export class GeminiLiveSession {
 
             this.activeScheduledChunkCount = Math.max(0, this.activeScheduledChunkCount - 1);
 
+            const isEndedCancelled = item.isLive
+              ? this.cancelledLiveTurnIds.has(item.responseId)
+              : this.cancelledResponseIds.has(item.responseId);
             if (
               !this.isCurrentSession() ||
               this.sessionId !== expectedSessionId ||
               globalPlaybackGeneration !== currentGen ||
-              this.cancelledResponseIds.has(item.responseId)
+              isEndedCancelled
             ) {
               return;
             }
@@ -1577,6 +1768,7 @@ export class GeminiLiveSession {
               !this.isDecodingAudioChunk
             ) {
               this.isPlayingQueueChunk = false;
+              this.isPlayingLiveTurn = false;
               this.activePlaybackResponseId = null;
               this.nextAudioChunkStartTime = 0;
               if (globalStartupSequenceState === 'PLAYING' || this.isAwaitingStartupGreeting()) {
@@ -1613,6 +1805,7 @@ export class GeminiLiveSession {
               this.activeScheduledChunkCount = 0;
               this.audioQueue = [];
               this.isPlayingQueueChunk = false;
+              this.isPlayingLiveTurn = false;
               this.activePlaybackResponseId = null;
               this.nextAudioChunkStartTime = 0;
               if (globalStartupSequenceState === 'PLAYING' || this.isAwaitingStartupGreeting()) {
@@ -1856,10 +2049,18 @@ export class GeminiLiveSession {
 
     // Mark any previous active response as cancelled
     if (this.activePlaybackResponseId !== null) {
-      this.cancelledResponseIds.add(this.activePlaybackResponseId);
+      if (this.isPlayingLiveTurn) {
+        this.cancelledLiveTurnIds.add(this.activePlaybackResponseId);
+      } else {
+        this.cancelledResponseIds.add(this.activePlaybackResponseId);
+      }
     }
     if (this.activeClientTurnId > 0) {
       this.cancelledResponseIds.add(this.activeClientTurnId);
+    }
+    if (this.isLiveStreamActive) {
+      this.cancelledLiveTurnIds.add(this.activeLiveTurnId);
+      this.activeLiveTurnId += 1;
     }
 
     const turnId = ++globalClientTurnCounter;

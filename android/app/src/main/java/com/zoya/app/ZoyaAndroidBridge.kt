@@ -26,6 +26,12 @@ import java.io.File
                 Manifest.permission.READ_EXTERNAL_STORAGE,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE
             ]
+        ),
+        Permission(
+            alias = "notifications",
+            strings = [
+                Manifest.permission.POST_NOTIFICATIONS
+            ]
         )
     ]
 )
@@ -127,6 +133,66 @@ class ZoyaAndroidBridge : Plugin() {
         call.resolve(JSObject().put("granted", granted).put("scoped", false))
     }
 
+    private fun isNotificationsGranted(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    @PluginMethod
+    fun checkNotificationPermission(call: PluginCall) {
+        call.resolve(
+            JSObject().apply {
+                put("granted", isNotificationsGranted())
+                put("required", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                put("sdkInt", Build.VERSION.SDK_INT)
+            }
+        )
+    }
+
+    @PluginMethod
+    fun requestNotificationPermission(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            call.resolve(JSObject().put("granted", true).put("required", false))
+            return
+        }
+        if (isNotificationsGranted()) {
+            call.resolve(JSObject().put("granted", true).put("required", true))
+            return
+        }
+        requestPermissionForAlias("notifications", call, "notificationsPermissionCallback")
+    }
+
+    @PermissionCallback
+    private fun notificationsPermissionCallback(call: PluginCall) {
+        call.resolve(JSObject().put("granted", isNotificationsGranted()).put("required", true))
+    }
+
+    @PluginMethod
+    fun getServiceStatuses(call: PluginCall) {
+        val micGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        call.resolve(
+            JSObject().apply {
+                put("accessibilityEnabled", dispatcher.accessibilityManager.isEnabled())
+                put("overlayGranted", dispatcher.overlayManager.hasPermission())
+                put("foregroundRunning", ZoyaForegroundService.isServiceRunning)
+                put("micGranted", micGranted)
+                put("notificationsGranted", isNotificationsGranted())
+                put("hudShowing", ZoyaFloatingHUD.getInstance(context).isShowing())
+                put("sdkInt", Build.VERSION.SDK_INT)
+                put("lastServiceError", ZoyaForegroundService.lastErrorMessage)
+            }
+        )
+    }
+
     @PluginMethod
     fun saveLocalData(call: PluginCall) {
         val data = call.getString("data") ?: ""
@@ -198,28 +264,43 @@ class ZoyaAndroidBridge : Plugin() {
         val speaking = call.getBoolean("speaking", false) ?: false
         val processing = call.getBoolean("processing", false) ?: false
         val statusText = call.getString("statusText")
+        val stateName = call.getString("stateName")
+        val subtitle = call.getString("subtitle")
+        val body = call.getString("body") ?: call.getString("transcript")
+        val progress = call.getInt("progress", -1) ?: -1
 
-        dispatcher.overlayManager.updateState(listening, speaking, processing, statusText)
+        dispatcher.overlayManager.updateState(
+            listening,
+            speaking,
+            processing,
+            statusText,
+            stateName,
+            subtitle,
+            body,
+            progress
+        )
         call.resolve(JSObject().put("success", true))
     }
 
     @PluginMethod
     fun startForegroundService(call: PluginCall) {
-        try {
-            ZoyaForegroundService.start(context)
-            call.resolve(JSObject().put("success", true))
-        } catch (e: Exception) {
-            call.reject("Failed to start foreground service: ${e.message}", e)
-        }
+        val (ok, message) = ZoyaForegroundService.start(context)
+        call.resolve(
+            JSObject().apply {
+                put("success", ok)
+                put("running", ZoyaForegroundService.isServiceRunning)
+                put("message", message)
+            }
+        )
     }
 
     @PluginMethod
     fun stopForegroundService(call: PluginCall) {
         try {
             ZoyaForegroundService.stop(context)
-            call.resolve(JSObject().put("success", true))
+            call.resolve(JSObject().put("success", true).put("running", false))
         } catch (e: Exception) {
-            call.reject("Failed to stop foreground service: ${e.message}", e)
+            call.resolve(JSObject().put("success", false).put("message", e.message ?: "Failed to stop service"))
         }
     }
 

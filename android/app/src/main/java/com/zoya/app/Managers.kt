@@ -9,6 +9,9 @@ import android.os.BatteryManager
 import android.os.Build
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
+import android.provider.AlarmClock
+import android.provider.MediaStore
 import android.provider.Settings
 import org.json.JSONObject
 
@@ -22,9 +25,34 @@ class AccessibilityManager(private val context: Context) {
         return service?.extractActiveScreenText() ?: "Accessibility Service is not enabled. Please enable NEC in Android Settings > Accessibility."
     }
 
-    fun performAction(action: String, textToTap: String?): Boolean {
+    fun readScreenSnapshot(): JSONObject {
+        val service = ZoyaAccessibilityService.instance
+        if (service == null) {
+            return JSONObject().apply {
+                put("success", false)
+                put("error", "Accessibility Service is not enabled. Please enable NEC in Android Settings > Accessibility.")
+            }
+        }
+        return service.extractActiveScreenSnapshot()
+    }
+
+    fun takeScreenshot(): Pair<Boolean, JSONObject> {
+        val service = ZoyaAccessibilityService.instance
+        if (service == null) {
+            return Pair(
+                false,
+                JSONObject().apply {
+                    put("success", false)
+                    put("error", "Enable NEC Accessibility Service in Android Settings to capture screenshots.")
+                }
+            )
+        }
+        return service.captureScreenshotSync()
+    }
+
+    fun performAction(action: String, textToTap: String?, confirmed: Boolean = false): Boolean {
         val service = ZoyaAccessibilityService.instance ?: return false
-        return service.performAction(action, textToTap)
+        return service.performAction(action, textToTap, confirmed)
     }
 
     fun performScreenAction(
@@ -34,7 +62,8 @@ class AccessibilityManager(private val context: Context) {
         direction: String?,
         xPercent: Double,
         yPercent: Double,
-        submit: Boolean
+        submit: Boolean,
+        confirmed: Boolean = false
     ): Pair<Boolean, String> {
         val norm = action.trim().lowercase()
         val pointer = ZoyaScreenPointer.getInstance(context)
@@ -50,7 +79,7 @@ class AccessibilityManager(private val context: Context) {
         if (norm == "play" || norm == "pause" || norm == "next" || norm == "previous" || norm == "prev") {
             pointer.showAction(w * 0.5f, h * 0.5f, norm.replaceFirstChar { it.uppercase() })
             val ok = ZoyaAccessibilityService.performMediaKey(context, norm)
-            return Pair(ok, "Media $norm executed")
+            return Pair(ok, if (ok) "Media $norm executed" else "Media $norm failed")
         }
 
         val service = ZoyaAccessibilityService.instance
@@ -58,7 +87,7 @@ class AccessibilityManager(private val context: Context) {
             return Pair(false, "Enable NEC Accessibility Service in Android Settings to allow screen gestures.")
         }
 
-        return service.executeScreenCommand(action, targetText, text, direction, xPercent, yPercent, submit)
+        return service.executeScreenCommand(action, targetText, text, direction, xPercent, yPercent, submit, confirmed)
     }
 }
 
@@ -77,8 +106,17 @@ class OverlayManager(private val context: Context) {
         return floatingHUD.hide()
     }
 
-    fun updateState(listening: Boolean, speaking: Boolean, processing: Boolean, status: String?) {
-        floatingHUD.updateState(listening, speaking, processing, status)
+    fun updateState(
+        listening: Boolean,
+        speaking: Boolean,
+        processing: Boolean,
+        status: String?,
+        stateName: String? = null,
+        subtitle: String? = null,
+        body: String? = null,
+        progress: Int = -1
+    ) {
+        floatingHUD.updateState(listening, speaking, processing, status, stateName, subtitle, body, progress)
     }
 }
 
@@ -282,5 +320,151 @@ class DeviceManager(private val context: Context) {
         val clip = ClipData.newPlainText("NEC Assistant", text)
         cm.setPrimaryClip(clip)
         return true
+    }
+
+    fun setAlarm(hour: Int, minute: Int, label: String): Pair<Boolean, String> {
+        val h = hour.coerceIn(0, 23)
+        val m = minute.coerceIn(0, 59)
+        return try {
+            val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_HOUR, h)
+                putExtra(AlarmClock.EXTRA_MINUTES, m)
+                if (label.isNotBlank()) {
+                    putExtra(AlarmClock.EXTRA_MESSAGE, label.trim())
+                }
+                putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            val hh = "%02d".format(h)
+            val mm = "%02d".format(m)
+            Pair(true, "Opened Clock to set alarm for $hh:$mm${if (label.isNotBlank()) " ($label)" else ""}.")
+        } catch (e: Exception) {
+            Pair(false, "Unable to set alarm: ${e.message ?: "No clock app handles SET_ALARM."}")
+        }
+    }
+
+    fun openCamera(mode: String): Pair<Boolean, String> {
+        val norm = mode.trim().lowercase()
+        val action = if (norm.contains("video")) {
+            MediaStore.INTENT_ACTION_VIDEO_CAMERA
+        } else {
+            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+        }
+        return try {
+            val intent = Intent(action).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            Pair(true, if (norm.contains("video")) "Opened video camera." else "Opened camera.")
+        } catch (_: Exception) {
+            openAppWithResult("camera")
+        }
+    }
+
+    fun youtubeSearch(query: String): Pair<Boolean, String> {
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            return openAppWithResult("youtube")
+        }
+        val encoded = Uri.encode(clean)
+        return try {
+            val ytIntent = Intent(Intent.ACTION_SEARCH).apply {
+                `package` = "com.google.android.youtube"
+                putExtra("query", clean)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(ytIntent)
+            Pair(true, "Searching YouTube for '$clean'.")
+        } catch (_: Exception) {
+            try {
+                val webIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://www.youtube.com/results?search_query=$encoded")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(webIntent)
+                Pair(true, "Opened YouTube search for '$clean'.")
+            } catch (e: Exception) {
+                Pair(false, "Could not search YouTube: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    /**
+     * Opens a WhatsApp chat composer with an optional pre-filled message.
+     * SAFETY: Never auto-sends a message. The user or explicit confirmation gate must tap Send.
+     */
+    fun openWhatsAppChat(phone: String?, message: String?): Pair<Boolean, String> {
+        val digits = (phone ?: "").replace(Regex("[^0-9]"), "")
+        val msg = message?.trim().orEmpty()
+        return try {
+            val uri = when {
+                digits.isNotEmpty() && msg.isNotEmpty() ->
+                    Uri.parse("https://wa.me/$digits?text=${Uri.encode(msg)}")
+                digits.isNotEmpty() ->
+                    Uri.parse("https://wa.me/$digits")
+                msg.isNotEmpty() ->
+                    Uri.parse("whatsapp://send?text=${Uri.encode(msg)}")
+                else ->
+                    null
+            }
+            if (uri != null) {
+                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                Pair(true, "Opened WhatsApp chat draft. Please review and tap Send yourself (auto-send is disabled for safety).")
+            } else {
+                openAppWithResult("whatsapp")
+            }
+        } catch (_: Exception) {
+            openAppWithResult("whatsapp")
+        }
+    }
+
+    fun openSettingsScreen(section: String): Pair<Boolean, String> {
+        val norm = section.trim().lowercase()
+        val action = when (norm) {
+            "wifi", "wi-fi", "internet" -> Settings.ACTION_WIFI_SETTINGS
+            "bluetooth", "bt" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "display", "brightness", "screen" -> Settings.ACTION_DISPLAY_SETTINGS
+            "sound", "audio", "volume" -> Settings.ACTION_SOUND_SETTINGS
+            "battery", "power" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "apps", "applications" -> Settings.ACTION_APPLICATION_SETTINGS
+            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            "overlay" -> Settings.ACTION_MANAGE_OVERLAY_PERMISSION
+            "notifications", "notification" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Settings.ACTION_APP_NOTIFICATION_SETTINGS
+            } else {
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+            }
+            "date", "time", "clock" -> Settings.ACTION_DATE_SETTINGS
+            "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            "location", "gps" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        return try {
+            val intent = Intent(action).apply {
+                if (action == Settings.ACTION_MANAGE_OVERLAY_PERMISSION || action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
+                    data = Uri.parse("package:${context.packageName}")
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && action == Settings.ACTION_APP_NOTIFICATION_SETTINGS) {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            Pair(true, "Opened ${if (norm.isBlank()) "Android" else norm} settings.")
+        } catch (e: Exception) {
+            Pair(false, "Unable to open '$section' settings: ${e.message ?: "unknown error"}")
+        }
+    }
+
+    fun openNotificationsShade(): Pair<Boolean, String> {
+        val service = ZoyaAccessibilityService.instance
+            ?: return Pair(false, "Enable NEC Accessibility Service to pull down the notification shade.")
+        val ok = service.performAction("notifications")
+        return Pair(ok, if (ok) "Opened notification shade." else "Failed to open notification shade.")
     }
 }

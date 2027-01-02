@@ -61,6 +61,10 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
   const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
   const [overlayGranted, setOverlayGranted] = useState(false);
   const [foregroundRunning, setForegroundRunning] = useState(false);
+  const [micGranted, setMicGranted] = useState(false);
+  const [notificationsGranted, setNotificationsGranted] = useState(true);
+  const [androidSdkInt, setAndroidSdkInt] = useState(0);
+  const [lastServiceError, setLastServiceError] = useState('');
   const [hudActive, setHudActive] = useState(false);
   const [storageStatus, setStorageStatus] = useState<StorageStatus>({
     granted: true,
@@ -91,17 +95,28 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
 
   const refreshAndroidStatuses = () => {
     if (!isAndroid) return;
-    ZoyaNativeBridge.isAccessibilityServiceEnabled()
-      .then((res) => setAccessibilityEnabled(Boolean(res.enabled)))
-      .catch(() => {});
-
-    ZoyaNativeBridge.checkOverlayPermission()
-      .then((res) => setOverlayGranted(Boolean(res.granted)))
-      .catch(() => {});
-
-    ZoyaNativeBridge.isForegroundServiceRunning()
-      .then((res) => setForegroundRunning(Boolean(res.running)))
-      .catch(() => {});
+    ZoyaNativeBridge.getServiceStatuses()
+      .then((res) => {
+        setAccessibilityEnabled(Boolean(res.accessibilityEnabled));
+        setOverlayGranted(Boolean(res.overlayGranted));
+        setForegroundRunning(Boolean(res.foregroundRunning));
+        setMicGranted(Boolean(res.micGranted));
+        setNotificationsGranted(Boolean(res.notificationsGranted));
+        setHudActive(Boolean(res.hudShowing));
+        setAndroidSdkInt(Number(res.sdkInt || 0));
+        setLastServiceError(String(res.lastServiceError || ''));
+      })
+      .catch(() => {
+        ZoyaNativeBridge.isAccessibilityServiceEnabled()
+          .then((res) => setAccessibilityEnabled(Boolean(res.enabled)))
+          .catch(() => {});
+        ZoyaNativeBridge.checkOverlayPermission()
+          .then((res) => setOverlayGranted(Boolean(res.granted)))
+          .catch(() => {});
+        ZoyaNativeBridge.isForegroundServiceRunning()
+          .then((res) => setForegroundRunning(Boolean(res.running)))
+          .catch(() => {});
+      });
 
     ZoyaNativeBridge.getStorageStatus()
       .then((res) => setStorageStatus(res))
@@ -115,7 +130,21 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
   useEffect(() => {
     refreshAndroidStatuses();
     const unsub = settingsService.subscribe((s) => setSettings(s));
-    return () => unsub();
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAndroidStatuses();
+      }
+    };
+    const handleFocus = () => refreshAndroidStatuses();
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      unsub();
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleFocus);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAndroid]);
 
@@ -623,6 +652,46 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
               )}
             </div>
 
+            {/* Notifications Permission (Android 13+) */}
+            {isAndroid && androidSdkInt >= 33 && (
+              <div className="p-3.5 rounded-2xl border border-white/[0.1] bg-white/[0.03] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-[12px] font-medium text-white/90 flex items-center gap-2 flex-wrap">
+                    <Activity className="w-3.5 h-3.5 text-white/75" />
+                    <span>Notifications (Android 13+)</span>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full ${
+                        notificationsGranted
+                          ? 'bg-emerald-950/50 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-white/[0.06] text-white/60 border border-white/[0.12]'
+                      }`}
+                    >
+                      {notificationsGranted ? 'Allowed' : 'Off'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-white/45 mt-1">
+                    Needed to display the persistent voice status notification smoothly.
+                  </div>
+                </div>
+                {!notificationsGranted && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      ZoyaNativeBridge.requestNotificationPermission()
+                        .then((res) => {
+                          setNotificationsGranted(Boolean(res.granted));
+                          showToast(res.granted ? 'Notifications allowed' : 'Notification permission denied');
+                        })
+                        .catch(() => showToast('Could not request notification permission'));
+                    }}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl border border-white/[0.16] bg-white/[0.06] hover:bg-white/[0.12] text-white text-[11px] self-start sm:self-auto cursor-pointer transition-colors shrink-0"
+                  >
+                    Allow
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Foreground Service */}
             <div className="p-3.5 rounded-2xl border border-white/[0.1] bg-white/[0.03] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -638,10 +707,20 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
                   >
                     {foregroundRunning ? 'Running' : 'Standby'}
                   </span>
+                  {isAndroid && !micGranted && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-950/50 text-amber-300 border border-amber-500/30">
+                      Mic needed
+                    </span>
+                  )}
                 </div>
                 <div className="text-[11px] text-white/45 mt-1">
-                  Keeps live voice connected smoothly when you switch apps.
+                  Keeps live voice connected smoothly when you switch apps (Android 15 safe).
                 </div>
+                {lastServiceError && (
+                  <div className="text-[11px] text-amber-300/90 mt-1 leading-snug">
+                    {lastServiceError}
+                  </div>
+                )}
               </div>
               <button
                 type="button"
@@ -651,9 +730,27 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
                     return;
                   }
                   if (foregroundRunning) {
-                    ZoyaNativeBridge.stopForegroundService().then(() => setForegroundRunning(false));
+                    ZoyaNativeBridge.stopForegroundService().then((res) => {
+                      setForegroundRunning(Boolean(res?.running));
+                      refreshAndroidStatuses();
+                    });
                   } else {
-                    ZoyaNativeBridge.startForegroundService().then(() => setForegroundRunning(true));
+                    ZoyaNativeBridge.startForegroundService()
+                      .then((res) => {
+                        const ok = Boolean(res?.success);
+                        setForegroundRunning(Boolean(res?.running ?? ok));
+                        setLastServiceError(ok ? '' : String(res?.message || 'Service could not start.'));
+                        if (!ok) {
+                          showToast(res?.message || 'Allow Microphone permission first');
+                        } else {
+                          showToast('Background service started');
+                        }
+                        refreshAndroidStatuses();
+                      })
+                      .catch((err) => {
+                        setForegroundRunning(false);
+                        showToast(err?.message || 'Could not start service');
+                      });
                   }
                 }}
                 className="min-h-[38px] px-3 py-1.5 rounded-xl border border-white/[0.16] bg-white/[0.05] hover:bg-white/[0.12] text-white/85 hover:text-white text-[11px] self-start sm:self-auto cursor-pointer transition-colors shrink-0"
