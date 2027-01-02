@@ -855,8 +855,7 @@ async function synthesizeViaLiveVoice(text, voiceName = DEFAULT_TTS_VOICE) {
   const isMaleVoice = MALE_JARVIS_VOICES.has(liveVoiceName);
   const spokenInput = prepareTextForTts(text);
   const liveModels = [
-    "gemini-4-live",
-    "gemini-2.5-flash-native-audio-preview-12-2025"
+    "gemini-4-live"
   ];
   for (const liveModel of liveModels) {
     if (ttsModelCooldownUntil[liveModel] && Date.now() < ttsModelCooldownUntil[liveModel]) {
@@ -982,8 +981,8 @@ async function synthesizeZoyaSpeech(_ai, text, requestedVoice) {
       return liveAudioData;
     }
     const interactionModels = [
-      { model: "gemini-3.8-flash-tts", timeoutMs: 8500 },
-      { model: "gemini-3.8-flash-lite-tts", timeoutMs: 6500 }
+      { model: "gemini-3.8-flash-lite-tts", timeoutMs: 6500 },
+      { model: "gemini-3.8-flash-tts", timeoutMs: 8500 }
     ];
     for (const { model: interactionModel, timeoutMs } of interactionModels) {
       if (ttsModelCooldownUntil[interactionModel] && now < ttsModelCooldownUntil[interactionModel]) {
@@ -1029,69 +1028,6 @@ async function synthesizeZoyaSpeech(_ai, text, requestedVoice) {
         recordTtsModelCooldown(interactionModel, e);
       }
     }
-    const previewModel = "gemini-3.1-flash-tts-preview";
-    if (!ttsModelCooldownUntil[previewModel] || now >= ttsModelCooldownUntil[previewModel]) {
-      try {
-        const ttsRes = await withPromiseTimeout(
-          audioAi.models.generateContent({
-            model: previewModel,
-            contents: [{ role: "user", parts: [{ text: ttsInputText }] }],
-            config: {
-              responseModalities: [import_genai.Modality.AUDIO],
-              speechConfig: {
-                voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } }
-              }
-            }
-          }),
-          9500,
-          previewModel
-        );
-        const inlinePart = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-        const rawAudio = inlinePart?.data || null;
-        if (rawAudio) {
-          const rateMatch = String(inlinePart?.mimeType || "").match(/rate=(\d+)/i);
-          const pcmRate = rateMatch ? parseInt(rateMatch[1], 10) || 24e3 : 24e3;
-          const cleanWav = normalizeAudioToWavBase64(rawAudio, pcmRate, isMaleVoice, voice);
-          ttsCache[cacheKey] = cleanWav;
-          saveTtsCache();
-          return cleanWav;
-        }
-      } catch (e) {
-        recordTtsModelCooldown(previewModel, e);
-      }
-    }
-    const legacyModel = "gemini-2.5-flash-preview-tts";
-    if (!ttsModelCooldownUntil[legacyModel] || now >= ttsModelCooldownUntil[legacyModel]) {
-      try {
-        const legacyVoice = voice === "Sulafat" ? "Aoede" : voice;
-        const ttsRes = await withPromiseTimeout(
-          audioAi.models.generateContent({
-            model: legacyModel,
-            contents: [{ role: "user", parts: [{ text: ttsInputText }] }],
-            config: {
-              responseModalities: [import_genai.Modality.AUDIO],
-              speechConfig: {
-                voiceConfig: { prebuiltVoiceConfig: { voiceName: legacyVoice } }
-              }
-            }
-          }),
-          7500,
-          legacyModel
-        );
-        const inlinePart = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-        const rawAudio = inlinePart?.data || null;
-        if (rawAudio) {
-          const rateMatch = String(inlinePart?.mimeType || "").match(/rate=(\d+)/i);
-          const pcmRate = rateMatch ? parseInt(rateMatch[1], 10) || 24e3 : 24e3;
-          const cleanWav = normalizeAudioToWavBase64(rawAudio, pcmRate, isMaleVoice, voice);
-          ttsCache[cacheKey] = cleanWav;
-          saveTtsCache();
-          return cleanWav;
-        }
-      } catch (e) {
-        recordTtsModelCooldown(legacyModel, e);
-      }
-    }
     return null;
   })();
   inFlightTtsRequests.set(cacheKey, synthPromise);
@@ -1104,9 +1040,6 @@ async function synthesizeZoyaSpeech(_ai, text, requestedVoice) {
 async function generateWithFallback(ai, contents, systemInstruction, useTools = true, responseMimeType) {
   const modelsToTry = [
     "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-flash-lite-latest",
-    "gemini-3-flash-preview",
     "gemini-helium"
   ];
   let lastErr = null;

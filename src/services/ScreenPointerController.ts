@@ -363,9 +363,15 @@ class ScreenPointerController {
 
       nativeResult = await nativePromise;
       this.scheduleAutoHide(2100);
+      if (isNativeAndroid()) {
+        return {
+          success: nativeResult?.result?.success === true,
+          message: nativeResult?.result?.message || `Could not find target '${targetText || 'on screen'}'.`,
+        };
+      }
       return {
-        success: Boolean(nativeResult?.result?.success ?? true),
-        message: nativeResult?.result?.message || `Tapped at (${targetX}, ${targetY})`,
+        success: false,
+        message: `Could not find '${targetText || 'target'}' on screen.`,
       };
     }
 
@@ -421,9 +427,15 @@ class ScreenPointerController {
 
       nativeResult = await nativePromise;
       this.scheduleAutoHide(2100);
+      if (isNativeAndroid()) {
+        return {
+          success: nativeResult?.result?.success === true,
+          message: nativeResult?.result?.message || `Swipe ${direction} failed`,
+        };
+      }
       return {
-        success: true,
-        message: nativeResult?.result?.message || `Swiped ${direction}`,
+        success: Boolean(scrollEl),
+        message: scrollEl ? `Scrolled ${direction}` : `No scrollable view found for ${direction}`,
       };
     }
 
@@ -511,9 +523,16 @@ class ScreenPointerController {
 
       nativeResult = await nativePromise;
       this.scheduleAutoHide(2100);
+      if (isNativeAndroid()) {
+        return {
+          success: nativeResult?.result?.success === true,
+          message: nativeResult?.result?.message || `Media ${action} failed`,
+        };
+      }
+      const hadMedia = typeof document !== 'undefined' && document.querySelectorAll('audio, video').length > 0;
       return {
-        success: true,
-        message: nativeResult?.result?.message || `Media ${action} executed`,
+        success: hadMedia,
+        message: hadMedia ? `Media ${action} executed` : `No active media found to ${action}`,
       };
     }
 
@@ -542,17 +561,24 @@ class ScreenPointerController {
 
       nativeResult = await nativePromise;
       this.scheduleAutoHide(2000);
+      if (isNativeAndroid()) {
+        return {
+          success: nativeResult?.result?.success === true,
+          message: nativeResult?.result?.message || `Failed to execute ${action}`,
+        };
+      }
+      const webHandled = action === 'back' || action === 'home' || action === 'close';
       return {
-        success: true,
-        message: nativeResult?.result?.message || `Executed ${action}`,
+        success: webHandled,
+        message: webHandled ? `Executed ${action}` : `${action} requires Android Accessibility Service.`,
       };
     }
 
     nativeResult = await nativePromise;
     this.scheduleAutoHide(2000);
     return {
-      success: Boolean(nativeResult?.result?.success ?? true),
-      message: nativeResult?.result?.message || `Executed ${action}`,
+      success: nativeResult?.result?.success === true,
+      message: nativeResult?.result?.message || `Action '${action}' is not supported.`,
     };
   }
 }

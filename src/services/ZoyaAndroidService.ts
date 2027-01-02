@@ -84,7 +84,86 @@ class ZoyaAndroidService {
     }
 
     try {
-      // 1. Dispatch structured Intent to MacroDroid via native bridge
+      // 1. Prefer direct native Android handler for OPEN_APP so result is truthful even without MacroDroid
+      if (normAction === 'OPEN_APP') {
+        const targetApp = (request.target || '').trim();
+        if (!targetApp) {
+          return {
+            success: false,
+            action: normAction,
+            message: 'No app name provided.'
+          };
+        }
+
+        const nativeRes: any = await ZoyaNativeBridge.dispatchFunction({
+          name: 'openApp',
+          args: { appName: targetApp }
+        }).catch((err: any) => ({
+          result: { success: false, message: err?.message || 'Native openApp call failed.' }
+        }));
+        const inner = nativeRes?.result ?? nativeRes;
+        if (inner?.success === true) {
+          return {
+            success: true,
+            action: normAction,
+            message: inner.message || `Opened ${targetApp}`,
+            target: targetApp
+          };
+        }
+
+        // Fall back to MacroDroid only if native launch failed and MacroDroid is available
+        const macroAvailable = await this.isMacroDroidAvailable();
+        if (macroAvailable) {
+          const macroPayload: MacroDroidPayload = {
+            action: normAction,
+            command: normAction,
+            target: targetApp,
+            value: request.value !== undefined ? String(request.value) : undefined,
+            text: request.text
+          };
+          const macroResult: MacroDroidResult = await ZoyaNativeBridge.executeMacroDroidCommand(macroPayload);
+          if (macroResult.success) {
+            return {
+              success: true,
+              action: normAction,
+              message: macroResult.message || `Opened ${targetApp} via MacroDroid`,
+              target: targetApp
+            };
+          }
+          return {
+            success: false,
+            action: normAction,
+            message: inner?.message || macroResult.message || `Could not open ${targetApp}.`,
+            target: targetApp
+          };
+        }
+
+        return {
+          success: false,
+          action: normAction,
+          message: inner?.message || `App '${targetApp}' was not found on this device.`,
+          target: targetApp
+        };
+      }
+
+      // 2. Prefer direct native Android handler for GET_BATTERY_STATUS
+      if (normAction === 'GET_BATTERY_STATUS') {
+        const nativeRes: any = await ZoyaNativeBridge.dispatchFunction({
+          name: 'getBatteryStatus',
+          args: {}
+        }).catch((err: any) => ({
+          result: { success: false, message: err?.message || 'Unable to read battery status.' }
+        }));
+        const inner = nativeRes?.result ?? nativeRes;
+        const ok = inner?.success === true;
+        return {
+          success: ok,
+          action: normAction,
+          message: inner?.message || (ok ? 'Battery status retrieved' : 'Unable to read battery status.')
+        };
+      }
+
+      // 3. Dispatch remaining automation commands to MacroDroid via native bridge
       const payload: MacroDroidPayload = {
         action: normAction,
         command: normAction,
@@ -95,18 +174,10 @@ class ZoyaAndroidService {
 
       const macroResult: MacroDroidResult = await ZoyaNativeBridge.executeMacroDroidCommand(payload);
 
-      // 2. Also execute companion fallback for OPEN_APP or GET_BATTERY_STATUS if native dispatcher has internal handler
-      if (normAction === 'OPEN_APP' && request.target) {
-        await ZoyaNativeBridge.dispatchFunction({
-          name: 'openApp',
-          args: { appName: request.target }
-        }).catch(() => {});
-      }
-
       return {
-        success: macroResult.success,
+        success: macroResult.success === true,
         action: normAction,
-        message: macroResult.message || `Executed ${normAction}`,
+        message: macroResult.message || (macroResult.success ? `Executed ${normAction}` : `Failed to execute ${normAction}`),
         target: request.target
       };
     } catch (e: any) {

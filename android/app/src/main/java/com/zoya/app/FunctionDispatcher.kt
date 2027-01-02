@@ -30,7 +30,9 @@ class FunctionDispatcher(private val context: Context) {
             }
             "openApp" -> {
                 val appName = args.getString("appName") ?: ""
-                result.put("success", deviceManager.openApp(appName))
+                val (ok, message) = deviceManager.openAppWithResult(appName)
+                result.put("success", ok)
+                result.put("message", message)
             }
             "showOverlay" -> {
                 val text = args.getString("text")
@@ -72,7 +74,18 @@ class FunctionDispatcher(private val context: Context) {
                 result.put("info", deviceManager.getDeviceInfo())
             }
             "getBatteryStatus" -> {
-                result.put("status", deviceManager.getBatteryStatus())
+                val status = deviceManager.getBatteryStatus()
+                val level = status.optInt("level", -1)
+                result.put("success", level >= 0)
+                result.put("status", status)
+                result.put(
+                    "message",
+                    if (level >= 0) {
+                        "Battery is at $level%${if (status.optBoolean("isCharging", false)) " (charging)" else ""}"
+                    } else {
+                        "Unable to read battery level on this device."
+                    }
+                )
             }
             "getNetworkStatus" -> {
                 result.put("status", deviceManager.getNetworkStatus())

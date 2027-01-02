@@ -6,6 +6,11 @@
         <intent>
             <action android:name="com.zoya.app.ACTION_MACRODROID_COMMAND" />
         </intent>
+        <!-- Android 11+ package visibility for user-installed launcher apps -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

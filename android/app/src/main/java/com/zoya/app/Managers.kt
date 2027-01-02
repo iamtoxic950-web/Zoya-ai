@@ -83,27 +83,147 @@ class OverlayManager(private val context: Context) {
 }
 
 class DeviceManager(private val context: Context) {
-    fun openApp(appName: String): Boolean {
-        val pm: PackageManager = context.packageManager
-        try {
-            val packages = pm.getInstalledApplications(PackageManager.GET_META_DATA)
-            val cleanTarget = appName.trim().lowercase()
+    private val appAliases: Map<String, List<String>> = mapOf(
+        "yt" to listOf("youtube"),
+        "youtube" to listOf("youtube"),
+        "wa" to listOf("whatsapp", "whatsapp business"),
+        "whatsapp" to listOf("whatsapp", "whatsapp business"),
+        "insta" to listOf("instagram"),
+        "ig" to listOf("instagram"),
+        "fb" to listOf("facebook"),
+        "tg" to listOf("telegram"),
+        "playstore" to listOf("google play store", "play store"),
+        "play store" to listOf("google play store", "play store"),
+        "mail" to listOf("gmail", "email"),
+        "email" to listOf("gmail", "email"),
+        "calc" to listOf("calculator"),
+        "map" to listOf("maps", "google maps"),
+        "maps" to listOf("maps", "google maps"),
+        "cam" to listOf("camera"),
+        "camera" to listOf("camera"),
+        "dialer" to listOf("phone", "contacts"),
+        "phone" to listOf("phone", "dialer"),
+        "sms" to listOf("messages", "messaging"),
+        "messages" to listOf("messages", "messaging"),
+        "gallery" to listOf("gallery", "photos", "google photos"),
+        "photos" to listOf("photos", "google photos", "gallery"),
+        "alarm" to listOf("clock", "alarms"),
+        "clock" to listOf("clock"),
+        "files" to listOf("files", "file manager", "my files"),
+        "file manager" to listOf("files", "file manager", "my files"),
+        "browser" to listOf("chrome", "browser", "brave", "firefox", "edge")
+    )
 
-            for (packageInfo in packages) {
-                val label = pm.getApplicationLabel(packageInfo).toString().lowercase()
-                if (label.contains(cleanTarget) || cleanTarget.contains(label)) {
-                    val intent = pm.getLaunchIntentForPackage(packageInfo.packageName)
-                    if (intent != null) {
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        context.startActivity(intent)
-                        return true
-                    }
+    private fun normalizeCompact(input: String): String {
+        return input.lowercase().replace(Regex("[^a-z0-9]"), "")
+    }
+
+    fun openApp(appName: String): Boolean {
+        return openAppWithResult(appName).first
+    }
+
+    fun openAppWithResult(appName: String): Pair<Boolean, String> {
+        val rawTarget = appName.trim()
+        if (rawTarget.isEmpty()) {
+            return Pair(false, "No app name provided.")
+        }
+
+        val pm: PackageManager = context.packageManager
+        val cleanTarget = rawTarget.lowercase().replace(Regex("\\s+"), " ").trim()
+        val compactTarget = normalizeCompact(cleanTarget)
+        val allowSelf = cleanTarget == "nec" || cleanTarget == "nec assistant"
+        val aliasCandidates = appAliases[cleanTarget] ?: appAliases[compactTarget] ?: emptyList()
+
+        try {
+            val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(launcherIntent, 0)
+            }
+
+            var bestScore = 0
+            var bestLabel = ""
+            var bestPackage = ""
+            var bestActivity = ""
+
+            for (ri in resolveInfos) {
+                val ai = ri.activityInfo ?: continue
+                val pkg = ai.packageName ?: continue
+                if (!allowSelf && pkg == context.packageName) continue
+
+                val label = ri.loadLabel(pm)?.toString()?.trim().orEmpty()
+                if (label.isEmpty()) continue
+                val lowerLabel = label.lowercase().replace(Regex("\\s+"), " ").trim()
+                val compactLabel = normalizeCompact(lowerLabel)
+                val pkgLower = pkg.lowercase()
+                val pkgParts = pkgLower.split('.')
+
+                var score = 0
+                if (lowerLabel == cleanTarget) {
+                    score = 1000
+                } else if (compactTarget.isNotEmpty() && compactLabel == compactTarget) {
+                    score = 950
+                } else if (aliasCandidates.any { lowerLabel == it || compactLabel == normalizeCompact(it) }) {
+                    score = 900
+                } else if (pkgParts.any { it == compactTarget && compactTarget.length >= 3 }) {
+                    score = 860
+                } else if (lowerLabel.startsWith(cleanTarget)) {
+                    score = 780 - (lowerLabel.length - cleanTarget.length).coerceAtMost(80)
+                } else if (aliasCandidates.any { lowerLabel.contains(it) }) {
+                    score = 720
+                } else if (cleanTarget.length >= 3 && Regex("\\b${Regex.escape(cleanTarget)}\\b").containsMatchIn(lowerLabel)) {
+                    score = 680 - (lowerLabel.length - cleanTarget.length).coerceAtMost(80)
+                } else if (cleanTarget.length >= 3 && lowerLabel.contains(cleanTarget)) {
+                    score = 540 - (lowerLabel.length - cleanTarget.length).coerceAtMost(80)
+                } else if (compactTarget.length >= 3 && compactLabel.contains(compactTarget)) {
+                    score = 480 - (compactLabel.length - compactTarget.length).coerceAtMost(80)
+                }
+
+                if (score > bestScore) {
+                    bestScore = score
+                    bestLabel = label
+                    bestPackage = pkg
+                    bestActivity = ai.name
                 }
             }
+
+            if (bestScore >= 400 && bestPackage.isNotEmpty()) {
+                val launchIntent = pm.getLaunchIntentForPackage(bestPackage) ?: Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    setClassName(bestPackage, bestActivity)
+                }
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                context.startActivity(launchIntent)
+                return Pair(true, "Opened $bestLabel")
+            }
+
+            // Fallback: try direct package name if user/model passed one
+            if (rawTarget.contains('.') && !rawTarget.contains(' ')) {
+                val directIntent = pm.getLaunchIntentForPackage(rawTarget)
+                if (directIntent != null) {
+                    directIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                    context.startActivity(directIntent)
+                    return Pair(true, "Opened $rawTarget")
+                }
+            }
+
+            // Final fallback for device Settings requests
+            if (cleanTarget == "settings" || cleanTarget == "android settings" || cleanTarget == "system settings") {
+                val settingsIntent = Intent(Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(settingsIntent)
+                return Pair(true, "Opened Android Settings")
+            }
+
+            return Pair(false, "App '$rawTarget' was not found among installed apps on this device.")
         } catch (e: Exception) {
-            e.printStackTrace()
+            return Pair(false, "Failed to open '$rawTarget': ${e.message ?: "unknown error"}")
         }
-        return false
     }
 
     fun getDeviceInfo(): JSONObject {

@@ -167,17 +167,48 @@ export function ChatView({ onBackToVoice, onOpenMenu, personalityMode }: ChatVie
 
       // 4. Execute any screen pointer / device tool calls returned by the assistant
       if (Array.isArray(data.toolCalls)) {
+        const failureNotes: string[] = [];
         for (const tc of data.toolCalls) {
           if (tc?.name === 'performScreenAction') {
-            await screenPointerController.executeAction(tc.args || {});
+            const res = await screenPointerController.executeAction(tc.args || {});
+            if (!res.success) {
+              failureNotes.push(`Action failed: ${res.message}`);
+            }
           } else if (tc?.name === 'openApp' && tc.args?.appName) {
-            const appName = String(tc.args.appName);
+            const appName = String(tc.args.appName).trim();
             await screenPointerController.showAppLaunchHint(`Open ${appName}`);
-            await zoyaAndroid.executeAction({ action: 'OPEN_APP', target: appName });
+            const res = await zoyaAndroid.executeAction({ action: 'OPEN_APP', target: appName });
+            if (!res.success) {
+              failureNotes.push(`Could not open ${appName}: ${res.message}`);
+            }
           } else if (tc?.name === 'openWebsite' && tc.args?.url) {
-            await screenPointerController.showAppLaunchHint('Open Link');
-            window.open(tc.args.url, '_blank');
+            const rawUrl = String(tc.args.url).trim();
+            let safeUrl = '';
+            try {
+              const parsed = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
+              if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                safeUrl = parsed.toString();
+              }
+            } catch {
+              safeUrl = '';
+            }
+            if (!safeUrl) {
+              failureNotes.push(`Invalid URL: ${rawUrl}`);
+            } else {
+              await screenPointerController.showAppLaunchHint('Open Link');
+              const win = window.open(safeUrl, '_blank');
+              if (win === null && !zoyaAndroid.isAndroid()) {
+                failureNotes.push(`Browser blocked opening ${safeUrl}.`);
+              }
+            }
           }
+        }
+        if (failureNotes.length > 0) {
+          const updatedWithError = await chatHistoryService.addMessage(conversation.id, {
+            sender: 'zoya',
+            text: failureNotes.join(' ')
+          });
+          setConversation(updatedWithError);
         }
       }
 

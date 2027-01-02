@@ -46,9 +46,21 @@ jobs:
         run: npm ci || npm install --no-audit --no-fund
 
       - name: Build web application
-        run: npm run build
         env:
-          VITE_API_URL: ${{ secrets.VITE_API_URL || 'https://zoya-ai.onrender.com' }}
+          SECRET_VITE_API_URL: ${{ secrets.VITE_API_URL }}
+        run: |
+          DEFAULT_URL="https://zoya-ai-ka50.onrender.com"
+          CLEAN_SECRET=$(echo "${SECRET_VITE_API_URL:-}" | tr -d '[:space:]' | sed 's:/*$::')
+          if [ -z "$CLEAN_SECRET" ]; then
+            FINAL_URL="$DEFAULT_URL"
+          elif echo "$CLEAN_SECRET" | grep -qiE '^https?://zoya-ai\.onrender\.com$'; then
+            echo "::warning::GitHub secret VITE_API_URL still points to retired zoya-ai.onrender.com; overriding with $DEFAULT_URL. Please update or remove the secret in repo Settings."
+            FINAL_URL="$DEFAULT_URL"
+          else
+            FINAL_URL="$CLEAN_SECRET"
+          fi
+          echo "Using VITE_API_URL=$FINAL_URL"
+          VITE_API_URL="$FINAL_URL" npm run build
 
       - name: Sync Capacitor Android
         run: npx cap sync android

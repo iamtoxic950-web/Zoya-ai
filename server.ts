@@ -925,7 +925,6 @@ async function synthesizeViaLiveVoice(text: string, voiceName = DEFAULT_TTS_VOIC
   const spokenInput = prepareTextForTts(text);
   const liveModels = [
     'gemini-4-live',
-    'gemini-2.5-flash-native-audio-preview-12-2025',
   ];
 
   for (const liveModel of liveModels) {
@@ -1074,8 +1073,8 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
 
     // 2. Fallback: Expressive TTS interaction models (respecting persisted daily quota cooldowns)
     const interactionModels: Array<{ model: string; timeoutMs: number }> = [
-      { model: 'gemini-3.8-flash-tts', timeoutMs: 8500 },
       { model: 'gemini-3.8-flash-lite-tts', timeoutMs: 6500 },
+      { model: 'gemini-3.8-flash-tts', timeoutMs: 8500 },
     ];
     for (const { model: interactionModel, timeoutMs } of interactionModels) {
       if (ttsModelCooldownUntil[interactionModel] && now < ttsModelCooldownUntil[interactionModel]) {
@@ -1122,73 +1121,6 @@ async function synthesizeZoyaSpeech(_ai: GoogleGenAI, text: string, requestedVoi
       }
     }
 
-  // 3. Fallback: Gemini 3.1 Flash TTS Preview
-  const previewModel = 'gemini-3.1-flash-tts-preview';
-  if (!ttsModelCooldownUntil[previewModel] || now >= ttsModelCooldownUntil[previewModel]) {
-    try {
-      const ttsRes = await withPromiseTimeout(
-        audioAi.models.generateContent({
-          model: previewModel,
-          contents: [{ role: 'user', parts: [{ text: ttsInputText }] }],
-          config: {
-            responseModalities: [Modality.AUDIO],
-            speechConfig: {
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
-            },
-          },
-        }),
-        9500,
-        previewModel
-      );
-      const inlinePart = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-      const rawAudio = inlinePart?.data || null;
-      if (rawAudio) {
-        const rateMatch = String(inlinePart?.mimeType || '').match(/rate=(\d+)/i);
-        const pcmRate = rateMatch ? parseInt(rateMatch[1], 10) || 24000 : 24000;
-        const cleanWav = normalizeAudioToWavBase64(rawAudio, pcmRate, isMaleVoice, voice);
-        ttsCache[cacheKey] = cleanWav;
-        saveTtsCache();
-        return cleanWav;
-      }
-    } catch (e: any) {
-      recordTtsModelCooldown(previewModel, e);
-    }
-  }
-
-  // 4. Final fallback: Gemini 2.5 Flash Preview TTS
-  const legacyModel = 'gemini-2.5-flash-preview-tts';
-  if (!ttsModelCooldownUntil[legacyModel] || now >= ttsModelCooldownUntil[legacyModel]) {
-    try {
-      const legacyVoice = voice === 'Sulafat' ? 'Aoede' : voice;
-      const ttsRes = await withPromiseTimeout(
-        audioAi.models.generateContent({
-          model: legacyModel,
-          contents: [{ role: 'user', parts: [{ text: ttsInputText }] }],
-          config: {
-            responseModalities: [Modality.AUDIO],
-            speechConfig: {
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: legacyVoice } },
-            },
-          },
-        }),
-        7500,
-        legacyModel
-      );
-      const inlinePart = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-      const rawAudio = inlinePart?.data || null;
-      if (rawAudio) {
-        const rateMatch = String(inlinePart?.mimeType || '').match(/rate=(\d+)/i);
-        const pcmRate = rateMatch ? parseInt(rateMatch[1], 10) || 24000 : 24000;
-        const cleanWav = normalizeAudioToWavBase64(rawAudio, pcmRate, isMaleVoice, voice);
-        ttsCache[cacheKey] = cleanWav;
-        saveTtsCache();
-        return cleanWav;
-      }
-    } catch (e: any) {
-      recordTtsModelCooldown(legacyModel, e);
-    }
-  }
-
     return null;
   })();
 
@@ -1209,9 +1141,6 @@ async function generateWithFallback(
 ) {
   const modelsToTry = [
     'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
-    'gemini-flash-lite-latest',
-    'gemini-3-flash-preview',
     'gemini-helium',
   ];
   let lastErr: any = null;

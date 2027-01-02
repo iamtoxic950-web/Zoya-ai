@@ -8,7 +8,7 @@ export default defineConfig(({ mode, command }) => {
   const viteApiUrl = (process.env.VITE_API_URL || env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 
   if (command === 'build') {
-    console.info(`[Vite Build] VITE_API_URL = ${viteApiUrl || '(unset; web uses same-origin, Android APK defaults to https://zoya-ai.onrender.com)'}`);
+    console.info(`[Vite Build] VITE_API_URL = ${viteApiUrl || '(unset; web uses same-origin, Android APK defaults to https://zoya-ai-ka50.onrender.com)'}`);
   }
 
   return {

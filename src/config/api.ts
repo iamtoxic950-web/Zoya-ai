@@ -6,8 +6,9 @@
 import { Capacitor } from '@capacitor/core';
 
 // Default Render backend URL for mobile app deployment if VITE_API_URL is not set at build time
-export const DEFAULT_RENDER_BACKEND_URL = 'https://zoya-ai.onrender.com';
+export const DEFAULT_RENDER_BACKEND_URL = 'https://zoya-ai-ka50.onrender.com';
 
+const LEGACY_RETIRED_BACKEND_HOSTS = new Set(['zoya-ai.onrender.com']);
 const STORAGE_KEY_API_BASE = 'zoya_custom_api_base_url';
 
 export interface BackendHealthResult {
@@ -78,7 +79,19 @@ export function getApiBaseUrl(): string {
     const saved = localStorage.getItem(STORAGE_KEY_API_BASE);
     if (saved && saved.trim()) {
       const normalized = normalizeApiBaseUrl(saved);
-      if (normalized) return normalized;
+      if (normalized) {
+        try {
+          const parsedHost = new URL(normalized).hostname.toLowerCase();
+          if (LEGACY_RETIRED_BACKEND_HOSTS.has(parsedHost)) {
+            console.info(`[ZoyaNet] Clearing retired backend URL (${normalized}); migrating to new default.`);
+            localStorage.removeItem(STORAGE_KEY_API_BASE);
+          } else {
+            return normalized;
+          }
+        } catch {
+          return normalized;
+        }
+      }
     }
   }
 
@@ -139,7 +152,7 @@ export function getLiveWebSocketUrl(overrideBaseUrl?: string | null): string {
     return `${protocol}//${window.location.host}/live`;
   }
 
-  return 'wss://zoya-ai.onrender.com/live';
+  return 'wss://zoya-ai-ka50.onrender.com/live';
 }
 
 export function getApiConfigDiagnostics(): ApiConfigDiagnostics {

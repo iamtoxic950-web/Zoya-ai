@@ -151,11 +151,31 @@ export function useVoiceAssistant() {
       let response: any;
       if (call.name === 'performScreenAction') {
         response = await screenPointerController.executeAction(call.args || {});
+        if (!response.success) {
+          response = { ...response, error: response.message || 'Screen action failed' };
+        }
       } else if (call.name === 'openWebsite') {
-        const url = call.args.url;
-        await screenPointerController.showAppLaunchHint('Open Link');
-        window.open(url, '_blank');
-        response = { success: true, opened_url: url };
+        const rawUrl = String(call.args?.url || '').trim();
+        let safeUrl = '';
+        try {
+          const parsed = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            safeUrl = parsed.toString();
+          }
+        } catch {
+          safeUrl = '';
+        }
+        if (!safeUrl) {
+          response = { success: false, error: `Invalid website URL: ${rawUrl || '(empty)'}` };
+        } else {
+          await screenPointerController.showAppLaunchHint('Open Link');
+          const win = window.open(safeUrl, '_blank');
+          if (win === null && !isNativeAndroid()) {
+            response = { success: false, error: 'Browser blocked opening the new tab.' };
+          } else {
+            response = { success: true, opened_url: safeUrl };
+          }
+        }
       } else if (call.name === 'saveMemory') {
         try {
           const content = call.args.content;
@@ -163,8 +183,8 @@ export function useVoiceAssistant() {
           const saved = await memoryService.saveMemory(content, category);
           if (isMountedRef.current && sessionRef.current === activeSession && activeSession.isCurrentSession()) {
             addHudMessage("MEMORY STORED", (
-              <div className="text-[10px] text-cyan-300">
-                <div className="font-bold text-amber-300">DATABASE SYNCED:</div>
+              <div className="text-[10px] text-white/85">
+                <div className="font-semibold text-white">SAVED:</div>
                 <div className="truncate">{content}</div>
               </div>
             ), 3500);
@@ -172,95 +192,137 @@ export function useVoiceAssistant() {
           response = { success: true, memory_saved: content, id: saved.memory.id };
         } catch(e: any) {
           console.error("Error saving memory:", e);
-          response = { error: e.message || 'Failed to save memory' };
+          response = { success: false, error: e.message || 'Failed to save memory' };
         }
       } else if (call.name === 'getMemories') {
         try {
           const memories = await memoryService.loadAllMemories();
           const memoryList = memories.map(m => m.content);
           if (isMountedRef.current && sessionRef.current === activeSession && activeSession.isCurrentSession()) {
-            addHudMessage("MEMORY RETRIEVED", `${memories.length} records found in database`, 2500);
+            addHudMessage("MEMORY RETRIEVED", `${memories.length} records found`, 2500);
           }
           response = { success: true, memories: memoryList };
         } catch(e: any) {
           console.error("Error retrieving memories:", e);
-          response = { error: e.message || 'Failed to retrieve memories' };
+          response = { success: false, error: e.message || 'Failed to retrieve memories' };
         }
       } else if ([
-        'openApp', 'createReminder', 'readNotifications', 'showOverlay',
+        'openApp', 'createReminder', 'showOverlay',
         'hideOverlay', 'readScreenText', 'performAccessibilityAction',
-        'analyzeScreenshot', 'getDeviceInfo', 'getBatteryStatus',
-        'getNetworkStatus', 'readClipboard', 'writeClipboard',
-        'pickFile', 'takePicture', 'readContacts', 'readCalendar'
+        'getDeviceInfo', 'getBatteryStatus',
+        'getNetworkStatus', 'readClipboard', 'writeClipboard'
       ].includes(call.name)) {
-        // Execute automation through safe zoyaAndroid automation bridge
+        // Only dispatch tools that actually exist in FunctionDispatcher.kt
         if (call.name === 'openApp') {
           const appName = String(call.args?.appName || '').trim();
           const lowered = appName.toLowerCase();
-          if (['settings', 'chat', 'history', 'memory', 'memories', 'reminders', 'voice', 'home', 'menu'].some(k => lowered.includes(k))) {
+          const internalTabs = new Set([
+            'settings', 'nec settings', 'chat', 'history',
+            'memory', 'memories', 'reminders', 'voice', 'home', 'menu'
+          ]);
+          if (internalTabs.has(lowered)) {
             response = await screenPointerController.executeAction({ action: 'tap', targetText: appName });
+            if (!response.success) {
+              response = { ...response, error: response.message || `Could not open ${appName}` };
+            }
           } else {
             await screenPointerController.showAppLaunchHint(`Open ${appName}`);
             const actionRes = await zoyaAndroid.executeAction({
               action: 'OPEN_APP',
               target: appName
             });
-            response = {
-              success: actionRes.success,
-              opened_app: appName,
-              message: actionRes.message
-            };
+            response = actionRes.success
+              ? {
+                  success: true,
+                  opened_app: appName,
+                  message: actionRes.message
+                }
+              : {
+                  success: false,
+                  opened_app: appName,
+                  message: actionRes.message,
+                  error: actionRes.message || `Could not open ${appName}`
+                };
           }
         } else if (call.name === 'createReminder') {
-          const title = String(call.args?.title || 'Reminder');
+          const title = String(call.args?.title || 'Reminder').trim();
           const scheduledAt = call.args?.time || new Date(Date.now() + 3600000).toISOString();
-          await reminderService.createReminder({
-            title,
-            datetime: scheduledAt,
-            repeat: 'none'
-          }).catch(() => {});
+          let savedLocally = false;
+          let saveErr = '';
+          try {
+            await reminderService.createReminder({
+              title,
+              datetime: scheduledAt,
+              repeat: 'none'
+            });
+            savedLocally = true;
+          } catch (e: any) {
+            saveErr = e?.message || 'Failed to save reminder';
+          }
           const actionRes = await zoyaAndroid.executeAction({
             action: 'CREATE_REMINDER',
             target: title,
             value: scheduledAt
           });
-          if (isMountedRef.current && sessionRef.current === activeSession && activeSession.isCurrentSession()) {
-            addHudMessage("REMINDER CREATED", `${title} scheduled in Firestore`, 3000);
+          if (savedLocally) {
+            if (isMountedRef.current && sessionRef.current === activeSession && activeSession.isCurrentSession()) {
+              addHudMessage("REMINDER SAVED", `${title}`, 3000);
+            }
+            response = {
+              success: true,
+              reminder: `${title} scheduled for ${scheduledAt}`,
+              macro: actionRes.success ? actionRes.message : `Saved in NEC (MacroDroid: ${actionRes.message})`
+            };
+          } else {
+            response = {
+              success: false,
+              error: saveErr || actionRes.message || 'Failed to create reminder'
+            };
           }
-          response = { success: true, reminder: `${title} scheduled for ${scheduledAt}`, macro: actionRes.message };
         } else if (call.name === 'getBatteryStatus') {
           const actionRes = await zoyaAndroid.executeAction({
             action: 'GET_BATTERY_STATUS'
           });
-          response = { success: true, result: actionRes.message };
+          response = actionRes.success
+            ? { success: true, result: actionRes.message }
+            : { success: false, error: actionRes.message || 'Failed to read battery status' };
         } else if (!isNativeAndroid()) {
           if (call.name === 'getDeviceInfo') {
             response = { success: true, result: { model: 'Web Client', platform: 'web', osVersion: navigator.userAgent } };
           } else {
-            response = { error: 'Not available on web preview. Requires Android device companion.' };
+            response = { success: false, error: 'Not available on web preview. Requires Android APK.' };
           }
         } else {
           try {
-            const res = await ZoyaNativeBridge.dispatchFunction({ name: call.name, args: call.args || {} });
-            response = { success: true, result: res };
+            const res: any = await ZoyaNativeBridge.dispatchFunction({ name: call.name, args: call.args || {} });
+            const inner = res?.result ?? res;
+            if (typeof inner?.success === 'boolean' && !inner.success) {
+              response = {
+                success: false,
+                error: inner.message || inner.error || `${call.name} failed`,
+                result: inner
+              };
+            } else {
+              response = { success: true, result: inner };
+            }
           } catch (e: any) {
             console.error(`Android bridge error for ${call.name}:`, e);
-            response = { error: e.message || 'Android bridge error' };
+            response = { success: false, error: e.message || 'Android bridge error' };
           }
         }
       } else {
-        response = { error: 'Tool not found' };
+        response = { success: false, error: `Tool '${call.name}' is not supported on this build.` };
       }
 
       scheduleSafeTimeout(() => {
         if (sessionRef.current !== activeSession || !activeSession.isCurrentSession()) return;
-        const success = response?.success || !response?.error;
-        addHudMessage(success ? "SUCCESS" : "ERROR", success ? (
+        const isSuccess = response?.success === true && !response?.error;
+        addHudMessage(isSuccess ? "SUCCESS" : "FAILED", isSuccess ? (
           <div className="flex flex-col items-center gap-0.5">
-             <span>{seq.success}</span>
-             <span className="text-cyan-300">✓</span>
+             <span>{response?.message || seq.success}</span>
+             <span className="text-white">✓</span>
           </div>
-        ) : (response?.error || 'Failed'), 2500);
+        ) : (response?.error || response?.message || 'Action failed'), 2500);
       }, 500);
 
       return {

@@ -714,7 +714,7 @@ export function SettingsView({ onBackToVoice, onOpenMenu }: SettingsViewProps) {
                     type="url"
                     value={customApiUrl}
                     onChange={(e) => setCustomApiUrl(e.target.value)}
-                    placeholder="https://zoya-ai.onrender.com"
+                    placeholder="https://zoya-ai-ka50.onrender.com"
                     className="w-full bg-black/40 border border-white/[0.16] rounded-xl px-3 py-2 text-[12px] text-white focus:outline-none focus:border-white/45"
                   />
                   <div className="flex items-center gap-2 shrink-0">
